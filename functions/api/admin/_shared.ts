@@ -307,6 +307,30 @@ export async function writeDataFile(env: Env, name: DataFileName, source: string
  * 删除仓库里的一个文件（需要先拿到该文件的 sha，GitHub 的删除接口要求带上）。
  * 文件不存在时返回 false，不报错。
  */
+export type RepoTreeEntry = { path: string; type: string; size: number };
+
+/**
+ * 一次请求拿到整棵仓库树（每条路径带 type/size）。
+ * 素材库要按目录分类，用 Contents API 得逐个目录串行问一遍，慢到几秒；
+ * git/trees?recursive=1 只要一次往返，失败时调用方自己回退。
+ */
+export async function listRepoTree(env: Env): Promise<RepoTreeEntry[] | null> {
+	const config = getGithubConfig(env);
+	try {
+		const response = await githubRequest(
+			env,
+			`/repos/${encodeURIComponent(config.owner)}/${encodeURIComponent(config.repo)}/git/trees/${encodeURIComponent(config.branch)}?recursive=1`,
+		);
+		const payload = (await response.json()) as { tree?: Array<{ path?: string; type?: string; size?: number }> };
+		if (!Array.isArray(payload.tree)) return null;
+		return payload.tree
+			.filter((item) => typeof item.path === "string")
+			.map((item) => ({ path: item.path as string, type: item.type || "blob", size: item.size || 0 }));
+	} catch {
+		return null;
+	}
+}
+
 export async function deleteRepoFile(env: Env, path: string, message: string) {
 	const sha = await repoFileSha(env, path);
 	if (!sha) return false;

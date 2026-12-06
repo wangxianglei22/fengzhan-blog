@@ -9,6 +9,7 @@ import {
 	writeBinaryFile,
 	type Context,
 } from "./_shared";
+import { invalidateMediaCache } from "./media";
 
 /**
  * 上传本地图片到仓库，目录与文件名都可以自定义。
@@ -95,6 +96,7 @@ export const onRequestPost = async ({ request, env }: Context) => {
 			if (await repoFileSha(env, target)) continue;
 			try {
 				await writeBinaryFile(env, target, bytes, `上传图片：${folder}/${name}`);
+				invalidateMediaCache();
 				return json({ uploaded: true, name, folder, url: `/images/${folder.split("/").map(encodeURIComponent).join("/")}/${encodeURIComponent(name)}` }, 201, corsHeaders);
 			} catch (error) {
 				if (error instanceof GithubError && (error.status === 409 || error.status === 422)) continue;

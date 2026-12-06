@@ -439,12 +439,12 @@ const iconPaths: Record<string, string> = {
 			else window.setTimeout(run, 1500);
 		}
 
-		private async loadMedia() {
+		private async loadMedia(force = false) {
 			this.mediaLoading = true;
 			this.mediaNotice = "";
 			this.renderMedia();
 			try {
-				const response = await fetch("/api/admin/media", { credentials: "same-origin" });
+				const response = await fetch(`/api/admin/media${force ? "?fresh=1" : ""}`, { credentials: "same-origin" });
 				const data = await response.json() as { images?: MediaItem[]; audio?: MediaItem[]; error?: string };
 				if (!response.ok) throw new Error(data.error || "素材读取失败。");
 				this.mediaImages = Array.isArray(data.images) ? data.images : [];
@@ -463,11 +463,11 @@ const iconPaths: Record<string, string> = {
 			const stateText = this.mediaLoading
 				? "正在读取素材…"
 				: `图片 ${this.mediaImages.length} 张 · 音频 ${this.mediaAudio.length} 个`;
-			const notice = this.mediaNotice
+			const notice = (this.mediaNotice
 				? `<p class="admin-notice">${escapeHtml(this.mediaNotice)}</p>`
-				: "";
+				: "") + `<p class="admin-notice" data-media-missing hidden></p>`;
 			const imageCard = (item: MediaItem) => `<figure class="admin-media-card">
-				<img src="${escapeHtml(item.url)}" alt="${escapeHtml(item.name)}" loading="lazy" decoding="async" />
+				<img src="${escapeHtml(item.url)}" alt="${escapeHtml(item.name)}" loading="lazy" decoding="async" data-media-thumb />
 				<figcaption>
 					<strong title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</strong>
 					<button class="admin-media-path" data-copy="${escapeHtml(item.url)}" type="button" title="点击复制路径">${escapeHtml(item.url)}</button>
@@ -526,6 +526,35 @@ const iconPaths: Record<string, string> = {
 					${this.mediaAudio.length ? `<div class="admin-media-list">${audioRows}</div>` : `<p class="admin-media-empty">还没有音频，去音乐管理里上传一首吧。</p>`}
 				</section>
 			</div>`;
+			this.bindMediaThumbFallbacks();
+		}
+
+		/**
+		 * 刚上传的图片要等下一次构建完才在站点里访问得到，这期间缩略图会 404。
+		 * 这里把读不到的图换成空白占位（不留破图或问号），并提示还有几张在等构建。
+		 */
+		private bindMediaThumbFallbacks() {
+			const images = Array.from(this.querySelectorAll<HTMLImageElement>("[data-media-thumb]"));
+			if (!images.length) return;
+			let missing = 0;
+			const markMissing = (image: HTMLImageElement) => {
+				missing += 1;
+				const blank = document.createElement("span");
+				blank.className = "admin-media-blank";
+				blank.title = "这张图还没构建到站点里，构建完成后就能预览";
+				setTimeout(() => {
+					const notice = this.querySelector<HTMLElement>("[data-media-missing]");
+					if (notice) {
+						notice.textContent = `有 ${missing} 张新上传的图片还没构建，暂时看不到缩略图（提交到仓库后等一次构建即可）。`;
+						notice.hidden = false;
+					}
+				}, 0);
+				image.replaceWith(blank);
+			};
+			for (const image of images) {
+				if (image.complete && image.naturalWidth === 0) markMissing(image);
+				else image.addEventListener("error", () => markMissing(image), { once: true });
+			}
 		}
 
 		private async copyText(text: string, label = "路径") {
@@ -553,7 +582,7 @@ const iconPaths: Record<string, string> = {
 				const data = await response.json() as { deleted?: boolean; error?: string };
 				if (!response.ok) throw new Error(data.error || "删除失败。");
 				this.showImageToast(`已删除 ${name}`, "info");
-				await this.loadMedia();
+				await this.loadMedia(true);
 			} catch (error) {
 				this.showImageToast(error instanceof Error ? error.message : "删除失败。", "error");
 			}
@@ -943,16 +972,38 @@ const iconPaths: Record<string, string> = {
 			this.showImageToast("图标已设置，记得点「保存配置」。", "info");
 		}
 
+		/**
+		 * 一个候选读不到就换下一个：先让服务端存（不受跨域限制），
+		 * 服务器被拦（bilibili 这类会屏蔽数据中心 IP）再让浏览器直读，最后才提示。
+		 */
 		private async chooseFaviconCandidate(iconUrl: string) {
 			if (!this.faviconPicker || !iconUrl) return;
+			const candidates = [iconUrl, ...this.faviconCandidates.map((item) => item.url).filter((url) => url !== iconUrl)].slice(0, 4);
+			for (const url of candidates) {
+				const stored = await this.storeFaviconOnServer(url);
+				if (stored) {
+					this.setPickedFavicon(stored);
+					return;
+				}
+			}
+			for (const url of candidates) {
+				const stored = await this.storeFaviconInBrowser(url);
+				if (stored) {
+					this.setPickedFavicon(stored);
+					return;
+				}
+			}
+			this.showImageToast("这个站点的图标既抓不到也不允许浏览器直读（对方限制了来源），可以改用「纯色图标」或「本地上传」。", "error");
+		}
+
+		private async storeFaviconOnServer(iconUrl: string) {
 			try {
 				const response = await fetch(`/api/admin/favicon?mode=store&src=${encodeURIComponent(iconUrl)}`, { credentials: "same-origin" });
-				const data = (await response.json().catch(() => null)) as { url?: string; reason?: string } | null;
-				if (!response.ok || !data?.url) throw new Error(data?.reason || "图标保存失败。");
-				this.setPickedFavicon(String(data.url));
+				const data = (await response.json().catch(() => null)) as { url?: string } | null;
+				if (!response.ok || !data?.url) return "";
+				return String(data.url);
 			} catch {
-				// 服务端抓不到（有些站点会拦数据中心 IP）就换浏览器直读，能读到说明访客也能读到
-				await this.storeFaviconInBrowser(iconUrl);
+				return "";
 			}
 		}
 
@@ -1085,25 +1136,25 @@ const iconPaths: Record<string, string> = {
 		 */
 		private async storeFaviconInBrowser(iconUrl: string) {
 			const picker = this.faviconPicker;
-			const record = picker ? (picker.index < 0 ? this.recordDraft : this.moduleRecords[picker.index]) : null;
+			if (!picker) return "";
+			const record = picker.index < 0 ? this.recordDraft : this.moduleRecords[picker.index];
 			const host = this.faviconHost(record);
 			const tail = (iconUrl.split("?")[0].split(".").pop() || "").toLowerCase();
 			const extension = ["png", "jpg", "jpeg", "webp", "gif", "ico", "bmp"].includes(tail) ? tail : "png";
 			try {
 				const response = await fetch(iconUrl, { mode: "cors", credentials: "omit" });
-				if (!response.ok) throw new Error("图标读取失败");
+				if (!response.ok) return "";
 				const blob = await response.blob();
-				if (!blob.size || blob.size > 20 * 1024 * 1024) throw new Error("图标大小不合适");
+				if (!blob.size || blob.size > 20 * 1024 * 1024) return "";
 				const file = new File([blob], `${host || "site"}-icon.${extension}`, { type: blob.type || "image/png" });
 				const form = new FormData();
 				form.append("file", file);
 				form.append("folder", "sites");
 				const uploaded = await fetch("/api/admin/images", { method: "POST", credentials: "same-origin", body: form });
-				const result = (await uploaded.json().catch(() => ({}))) as { url?: string; error?: string };
-				if (!uploaded.ok || !result.url) throw new Error(result.error || "图标保存失败");
-				this.setPickedFavicon(String(result.url));
+				const result = (await uploaded.json().catch(() => ({}))) as { url?: string };
+				return uploaded.ok && result.url ? String(result.url) : "";
 			} catch {
-				this.showImageToast("这个图标对方不允许浏览器直接读取，试试纯色图标或本地上传。", "error");
+				return "";
 			}
 		}
 
@@ -1117,7 +1168,7 @@ const iconPaths: Record<string, string> = {
 						image.removeAttribute("data-fallback");
 						return;
 					}
-					image.replaceWith(Object.assign(document.createElement("span"), { className: "admin-favicon-broken", textContent: "?" }));
+					image.replaceWith(Object.assign(document.createElement("span"), { className: "admin-favicon-broken", title: "这个图标读不到" }));
 				});
 			});
 		}
@@ -1179,7 +1230,7 @@ const iconPaths: Record<string, string> = {
 				const response = await fetch(kind === "image" ? "/api/admin/images" : "/api/admin/music", { method: "POST", credentials: "same-origin", body: form });
 				const data = (await response.json()) as { uploaded?: boolean; name?: string; url?: string; error?: string };
 				if (!response.ok || !data.uploaded || !data.url) throw new Error(data.error || "上传失败。");
-				await this.loadMedia();
+				await this.loadMedia(true);
 				// loadMedia 会清空 mediaNotice，所以提示放在它之后写。
 				this.mediaNotice = `已上传 ${data.name || file.name}。新文件要等下次构建完成后才能在页面里访问。`;
 				this.renderMedia();
@@ -2481,7 +2532,7 @@ this.faviconPicker = null;
 					// 先把界面切到素材库（侧栏 + “正在读取素材…”），再去拉数据，
 					// 否则慢链路上会像“点了没反应”
 					this.renderWorkspace();
-					await this.loadMedia();
+					await this.loadMedia(true);
 					return;
 				}
 				this.mediaView = false;
@@ -2501,7 +2552,7 @@ this.faviconPicker = null;
 				return;
 			}
 			if (button.dataset.mediaRefresh !== undefined) {
-				await this.loadMedia();
+				await this.loadMedia(true);
 				return;
 			}
 			switch (button.dataset.action) {
@@ -2955,6 +3006,9 @@ this.faviconPicker = null;
 	.admin-favicon-current-img { max-width: 100%; max-height: 100%; object-fit: contain; }
 	.admin-favicon-current-letter { font-size: 1.05rem; }
 	.admin-favicon-broken { display: grid; place-items: center; width: 100%; height: 100%; color: #a9bcc4; font-size: 1.1rem; }
+	.admin-media-blank { display: block; width: 100%; height: 5.6rem; border-radius: 0.45rem; background: repeating-linear-gradient(135deg, #eef4f7, #eef4f7 6px, #e6eef3 6px, #e6eef3 12px); }
+	.admin-media-blank + figcaption, .admin-media-card .admin-media-blank { cursor: default; }
+	.admin-dark .admin-media-blank { background: repeating-linear-gradient(135deg, #223038, #223038 6px, #1b272e 6px, #1b272e 12px); }
 	.admin-dark .admin-favicon-current { border-color: #4c5c65; background: #222c33; color: #8fbde8; }
 	.admin-field-label { display: flex; align-items: center; gap: .3rem; }
 	.admin-field-required { padding: 0 .3rem; border-radius: 999px; color: #9a6a34; background: #fdf1e0; font-size: .56rem; font-weight: 700; }
