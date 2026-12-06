@@ -726,7 +726,7 @@ const iconPaths: Record<string, string> = {
 					? `<img class="admin-favicon-current-img" src="${escapeHtml(value)}" alt="" loading="lazy" />`
 					: `<span class="admin-favicon-current-letter">${escapeHtml(letter)}</span>`;
 				const iconHint = `<small class="admin-field-hint">留空就只用名称首字母。点「选择」可以抓对方网站的图标、用纯色首字母、上传本地图，或从素材库挑。</small></div>`;
-				return `<div class="admin-field${wide}"><span class="admin-field-label">图标</span><span class="admin-field-row"><span class="admin-favicon-current${value ? " has-image" : ""}">${current}</span><input type="hidden" ${attrs} value="${escapeHtml(value)}" /><button class="admin-secondary-button admin-field-media" data-module-action="pick-favicon" data-record-index="${index}" type="button">选择</button></span>${iconHint}</label>`;
+				return `<div class="admin-field${wide}"><span class="admin-field-label">图标</span><span class="admin-field-row"><span class="admin-favicon-current${value ? " has-image" : ""}">${current}</span><input type="hidden" ${attrs} value="${escapeHtml(value)}" /><button class="admin-secondary-button admin-field-media" data-module-action="pick-favicon" data-record-index="${index}" type="button">选择</button></span>${iconHint}</div>`;
 			}
 			return `<label class="admin-field${wide}"><span class="admin-field-label">${escapeHtml(field.label)}${required}</span><span class="admin-field-row">${control}${mediaButton}${audioButton}</span>${hint}</label>`;
 		}
