@@ -696,8 +696,8 @@ const iconPaths: Record<string, string> = {
 				const current = value
 					? `<img class="admin-favicon-current-img" src="${escapeHtml(value)}" alt="" loading="lazy" />`
 					: `<span class="admin-favicon-current-letter">${escapeHtml(letter)}</span>`;
-				const iconHint = `<small class="admin-field-hint">留空就只用名称首字母。点「选择」可以抓对方网站的图标、用纯色首字母、上传本地图，或从素材库挑。</small>`;
-				return `<label class="admin-field${wide}"><span class="admin-field-label">图标</span><span class="admin-field-row"><span class="admin-favicon-current${value ? " has-image" : ""}">${current}</span><input type="hidden" ${attrs} value="${escapeHtml(value)}" /><button class="admin-secondary-button admin-field-media" data-module-action="pick-favicon" data-record-index="${index}" type="button">选择</button></span>${iconHint}</label>`;
+				const iconHint = `<small class="admin-field-hint">留空就只用名称首字母。点「选择」可以抓对方网站的图标、用纯色首字母、上传本地图，或从素材库挑。</small></div>`;
+				return `<div class="admin-field${wide}"><span class="admin-field-label">图标</span><span class="admin-field-row"><span class="admin-favicon-current${value ? " has-image" : ""}">${current}</span><input type="hidden" ${attrs} value="${escapeHtml(value)}" /><button class="admin-secondary-button admin-field-media" data-module-action="pick-favicon" data-record-index="${index}" type="button">选择</button></span>${iconHint}</label>`;
 			}
 			return `<label class="admin-field${wide}"><span class="admin-field-label">${escapeHtml(field.label)}${required}</span><span class="admin-field-row">${control}${mediaButton}${audioButton}</span>${hint}</label>`;
 		}
@@ -1667,12 +1667,16 @@ const iconPaths: Record<string, string> = {
 				this.renderModuleEditor();
 				return;
 			}
-			const source = serializeModuleRecords(this.moduleRecords, module);
+			let source = serializeModuleRecords(this.moduleRecords, module);
 			if (!source.trim()) {
-				this.moduleState = "请修正后重试";
-				this.moduleNotice = "内容不能为空。";
-				this.renderModuleEditor();
-				return;
+				// 常用网站允许清空：写一行注释占位，前台会显示空态。
+				if (module !== "friends") {
+					this.moduleState = "请修正后重试";
+					this.moduleNotice = "内容不能为空。";
+					this.renderModuleEditor();
+					return;
+				}
+				source = "<!-- 暂无常用网站 -->" + "\n";
 			}
 			this.setBusy(true);
 			const state = this.querySelector<HTMLElement>(".admin-save-state");
@@ -2598,10 +2602,10 @@ this.faviconPicker = null;
 	.admin-auth-panel h1 { font-size: 1.9rem; letter-spacing: -.02em; }
 	.admin-muted, .admin-side-intro p, .admin-auth-hint { color: #7d8b92; font-size: .78rem; line-height: 1.65; }
 	.admin-login-form { display: grid; gap: .85rem; margin-top: 1.5rem; }
-	.admin-login-form label, .admin-field-wide, .admin-form-grid label, .admin-body-field { display: grid; gap: .38rem; color: #596970; font-size: .72rem; font-weight: 700; }
+	.admin-login-form label, .admin-field-wide, .admin-form-grid label, .admin-form-grid .admin-field, .admin-body-field { display: grid; gap: .38rem; color: #596970; font-size: .72rem; font-weight: 700; }
 	.admin-page input, .admin-page textarea { width: 100%; border: 1px solid #d6e0e4; border-radius: .65rem; outline: none; color: #29383f; background: #fff; transition: border-color 160ms ease, box-shadow 160ms ease; }
 	.admin-page input { min-height: 2.7rem; padding: .62rem .78rem; }
-	.admin-page textarea { min-height: 42rem; resize: vertical; padding: 1.1rem 1.2rem; border-radius: .8rem; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .86rem; line-height: 1.8; }
+	.admin-page .admin-body-input { min-height: 42rem; resize: vertical; padding: 1.1rem 1.2rem; border-radius: .8rem; font-family: ui-monospace, SFMono-Regular, Consolas, monospace; font-size: .86rem; line-height: 1.8; }
 	.admin-page input:focus, .admin-page textarea:focus { border-color: #2f6ba8; box-shadow: 0 0 0 .2rem #1d4f821c; }
 	.admin-checkbox-field { display: flex !important; align-items: flex-start; gap: .6rem !important; padding: .7rem .8rem; border: 1px dashed #c2cfdd; border-radius: .7rem; color: #66747d; background: #f6f9fc; }
 	.admin-checkbox-field > input[type="checkbox"] { flex: 0 0 auto; width: 1.05rem; min-width: 1.05rem; height: 1.05rem; min-height: 1.05rem; margin: .14rem 0 0; padding: 0; accent-color: #1d4f82; }
@@ -2835,6 +2839,8 @@ this.faviconPicker = null;
 	.admin-editor-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .45rem; }
 	.admin-notice { margin: -.65rem 0 1rem; padding: .6rem .75rem; border: 1px dashed #c2cfdd; border-radius: .55rem; color: #4e6070; background: #f6f9fc; font-size: .7rem; }
 	.admin-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.15rem 1rem; }
+	/* 每个字段内部按内容排，别被同一行的相邻字段拉高，否则输入框和图标行会错位 */
+	.admin-form-grid > .admin-field { align-content: start; }
 	.admin-field-wide { grid-column: 1 / -1; }
 	.admin-body-field { margin-top: 1rem; }
 	.admin-form-footer { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 1rem; padding-top: 1rem; border-top: 1px solid #e5ebed; color: #93a0a6; font-size: .65rem; }
@@ -2940,10 +2946,11 @@ this.faviconPicker = null;
 	.admin-record-card .admin-form-grid { gap: .8rem .9rem; }
 	.admin-field-row { display: flex; align-items: center; gap: .4rem; }
 	.admin-field-row .admin-field-input { flex: 1 1 auto; min-width: 0; }
-	.admin-field-input { width: 100%; padding: .5rem .62rem; border: 1px solid #dce7eb; border-radius: .55rem; color: #2f3f47; background: #fff; font-family: inherit; font-size: .78rem; }
+	.admin-field-input { width: 100%; height: 2.7rem; padding: .5rem .62rem; border: 1px solid #dce7eb; border-radius: .55rem; color: #2f3f47; background: #fff; font-family: inherit; font-size: .78rem; box-sizing: border-box; }
+	.admin-form-grid textarea.admin-field-input { height: auto; min-height: 4.4rem; resize: vertical; line-height: 1.7; }
 	.admin-field-input:focus { border-color: #9cc7ec; outline: none; box-shadow: 0 0 0 3px #4d9bd81f; }
-	.admin-field-media { flex: 0 0 auto; padding: 0 .6rem; font-size: .68rem; white-space: nowrap; }
-	.admin-favicon-current { display: grid; place-items: center; width: 2.4rem; height: 2.4rem; flex: 0 0 auto; border: 1px solid #dce7eb; border-radius: .5rem; background: #fbfdfe; overflow: hidden; font-weight: 700; color: #2f7fbc; }
+	.admin-field-media { display: inline-flex; flex: 0 0 auto; align-items: center; height: 2.7rem; padding: 0 .75rem; font-size: .68rem; white-space: nowrap; }
+	.admin-favicon-current { display: grid; place-items: center; width: 2.7rem; height: 2.7rem; flex: 0 0 auto; border: 1px solid #dce7eb; border-radius: .5rem; background: #fbfdfe; overflow: hidden; font-weight: 700; color: #2f7fbc; }
 	.admin-favicon-current.has-image { padding: .15rem; }
 	.admin-favicon-current-img { max-width: 100%; max-height: 100%; object-fit: contain; }
 	.admin-favicon-current-letter { font-size: 1.05rem; }

@@ -58,8 +58,8 @@ const moduleFields: Record<AdminModule, ModuleField[]> = {
 			hint: "只允许 http(s) 地址或以 / 开头的站内路径",
 		},
 		{ key: "avatar", label: "头像地址", kind: "url", placeholder: "留空则显示名称首字母" },
-		{ key: "description", label: "简介", kind: "textarea", placeholder: "一句话介绍这个站点" },
 		{ key: "category", label: "分类", kind: "text", placeholder: "常用", hint: "留空时按「常用」处理" },
+		{ key: "description", label: "简介", kind: "textarea", placeholder: "一句话介绍这个站点" },
 	],
 	honors: [
 		{ key: "date", label: "日期", kind: "text", required: true, placeholder: "2026-01", hint: "格式 YYYY-MM，例如 2026-01" },
