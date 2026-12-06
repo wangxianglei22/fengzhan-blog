@@ -358,7 +358,7 @@ const iconPaths: Record<string, string> = {
 				: this.module === "honors"
 					? "维护页面上的荣誉记录。"
 					: this.module === "friends"
-						? "编辑常用网站的链接与头像。"
+						? "编辑常用网站的链接与头像；头像留空时，保存会自动抓取对方站点图标并存进本站图片目录。"
 						: "修改留言板的标题与说明。";
 		}
 
@@ -945,6 +945,34 @@ const iconPaths: Record<string, string> = {
 		}
 
 		/** 把表单里当前的值同步回 moduleRecords（保存前兜底）。 */
+		/**
+		 * 头像留空的常用网站：保存时抓一次站点图标，存进仓库 public/images/sites/。
+		 * 抓不到就保持空，前台会退回首字母，不会留下破图。
+		 */
+		private async fillMissingFavicons() {
+			const pending = this.moduleRecords.filter((record) => {
+				const avatar = String(record["avatar"] || "").trim();
+				const link = String(record["url"] || "").trim();
+				return !avatar && /^https?:\/\//i.test(link);
+			});
+			if (!pending.length) return;
+			// 一次最多抓 8 个，避免一次保存卡太久（每个站点最多等十秒左右）。
+			const targets = pending.slice(0, 8);
+			const state = this.querySelector<HTMLElement>(".admin-save-state");
+			let done = 0;
+			for (const record of targets) {
+				done += 1;
+				if (state) state.textContent = `正在抓取站点图标（${done}/${targets.length}）…`;
+				try {
+					const response = await fetch(`/api/admin/favicon?url=${encodeURIComponent(String(record["url"]))}`, { credentials: "same-origin" });
+					const data = (await response.json()) as { url?: string };
+					if (response.ok && data.url) record["avatar"] = data.url;
+				} catch {
+					// 抓不到就跳过，别让保存失败
+				}
+			}
+		}
+
 		private syncModuleFromForm() {
 			this.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input[data-record-index][data-record-key], textarea[data-record-index][data-record-key]").forEach((input) => {
 				const index = Number(input.dataset.recordIndex);
@@ -1321,6 +1349,8 @@ const iconPaths: Record<string, string> = {
 			if (!module || this.busy) return;
 			// 刚打完字直接点保存时，输入框的值可能还没进状态，先读一遍表单。
 			this.syncModuleFromForm();
+			// 常用网站里头像留空的条目：先把站点图标抓到仓库，抓不到就留空由前台退回首字母。
+			if (module === "friends") await this.fillMissingFavicons();
 			const blankIndexes = this.moduleRecords
 				.map((record, index) => (isBlankRecord(record) ? index : -1))
 				.filter((index) => index >= 0);

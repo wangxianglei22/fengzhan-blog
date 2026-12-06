@@ -6,19 +6,6 @@ import { groupFriendsByCategory, parseFriends } from "../utils/friends";
 import { url } from "../utils/url-utils";
 import friendsSource from "../data/friends.md?raw";
 
-/**
- * 头像留空时自动去站点根目录找 favicon.ico。
- * 拿不到（404 / 跨域拦截）就由前端 onerror 回退成首字母，不留破图。
- */
-function faviconOf(link: string): string {
-	if (!/^https?:\/\//i.test(link)) return "";
-	try {
-		const parsed = new URL(link);
-		return `${parsed.protocol}//${parsed.host}/favicon.ico`;
-	} catch {
-		return "";
-	}
-}
 
 const friends = parseFriends(friendsSource);
 const groups = groupFriendsByCategory(friends);
@@ -48,22 +35,11 @@ const groups = groupFriendsByCategory(friends);
 							{group.items.map((friend) => (
 								<a class="friend-card" href={friend.url} target="_blank" rel="noopener noreferrer" role="listitem" title={`${friend.name}${friend.description ? `：${friend.description}` : ""}`}>
 									<div class="friend-avatar">
-																			{friend.avatar ? (
-										<img src={friend.avatar.startsWith("/") ? url(friend.avatar) : friend.avatar} alt={`${friend.name} 的头像`} loading="lazy" referrerpolicy="no-referrer" />
-									) : faviconOf(friend.url) ? (
-										<>
-											<img
-												class="friend-favicon"
-												src={faviconOf(friend.url)}
-												alt=""
-												loading="lazy"
-												referrerpolicy="no-referrer"
-											/>
-											<span class="friend-avatar-letter" aria-hidden="true">{friend.name.slice(0, 1)}</span>
-										</>
-									) : (
-										<span aria-hidden="true">{friend.name.slice(0, 1)}</span>
-									)}
+										{friend.avatar ? (
+											<img src={friend.avatar.startsWith("/") ? url(friend.avatar) : friend.avatar} alt={`${friend.name} 的头像`} loading="lazy" referrerpolicy="no-referrer" />
+										) : (
+											<span aria-hidden="true">{friend.name.slice(0, 1)}</span>
+										)}
 									</div>
 									<span class="friend-name">{friend.name}</span>
 								</a>
@@ -87,25 +63,6 @@ const groups = groupFriendsByCategory(friends);
 			<a class="friends-note-link" href={url("guestbook/")}>想交换链接？把你的站点名称、主页地址、头像和一句简介发给我吧。</a>
 		</div>
 	</div>
-
-	<script>
-		/** 站点图标加载失败（没有 favicon / 被拦）时换成首字母，别留破图。 */
-		function bindFriendFavicons(root: ParentNode = document) {
-			root.querySelectorAll<HTMLImageElement>("img.friend-favicon:not([data-bound])").forEach((img) => {
-				img.dataset.bound = "1";
-				img.addEventListener(
-					"error",
-					() => {
-						img.hidden = true;
-						img.parentElement?.classList.add("is-fallback");
-					},
-					{ once: true },
-				);
-			});
-		}
-		bindFriendFavicons();
-		document.addEventListener("astro:page-load", () => bindFriendFavicons());
-	</script>
 </MainGridLayout>
 
 <style>
@@ -130,10 +87,6 @@ const groups = groupFriendsByCategory(friends);
 	.friend-avatar { display: grid; place-items: center; height: 100%; width: auto; max-width: 100%; aspect-ratio: 1; overflow: hidden; border: 1.5px solid color-mix(in srgb, var(--primary) 30%, white); border-radius: 0.7rem; color: var(--primary); background: color-mix(in srgb, var(--primary) 11%, var(--card-bg)); box-shadow: 0 0.25rem 0.6rem color-mix(in srgb, var(--deep-text) 8%, transparent); font-size: 1rem; font-weight: 800; transition: transform 180ms ease; }
 .friend-avatar img { width: 100%; height: 100%; object-fit: cover; }
 	/* 站点图标来源杂（ico/png/svg），按 contain 缩放不裁切；加载失败换成首字母 */
-	.friend-avatar .friend-favicon { width: 62%; height: 62%; object-fit: contain; }
-	.friend-avatar-letter { display: none; }
-	.friend-avatar.is-fallback .friend-avatar-letter { display: block; }
-	.friend-avatar.is-fallback .friend-favicon { display: none; }
 	.friend-card:hover .friend-avatar { transform: rotate(-5deg) scale(1.06); }
 	.friend-name { max-width: 100%; overflow: hidden; color: color-mix(in srgb, var(--deep-text) 62%, transparent); font-size: 0.62rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
 	.friends-empty { display: flex; align-items: center; gap: 0.8rem; padding: 1.25rem; border: 1px dashed color-mix(in srgb, var(--primary) 28%, transparent); border-radius: 1rem; color: color-mix(in srgb, var(--deep-text) 68%, transparent); background: color-mix(in srgb, var(--primary) 5%, transparent); }
