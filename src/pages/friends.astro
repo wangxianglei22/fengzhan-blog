@@ -8,6 +8,17 @@ import friendsSource from "../data/friends.md?raw";
 
 
 const friends = parseFriends(friendsSource);
+
+// 没填图标时，直接按域名猜它的 /favicon.ico：<img> 显示不受跨域限制，
+// 猜不到或对方没有时由 onerror 换成首字母，不会出现破图。
+const faviconOf = (siteUrl: string) => {
+	try {
+		const { hostname } = new URL(siteUrl);
+		return hostname ? `https://${hostname}/favicon.ico` : "";
+	} catch {
+		return "";
+	}
+};
 const groups = groupFriendsByCategory(friends);
 ---
 
@@ -35,11 +46,21 @@ const groups = groupFriendsByCategory(friends);
 							{group.items.map((friend) => (
 								<a class="friend-card" href={friend.url} target="_blank" rel="noopener noreferrer" role="listitem" title={`${friend.name}${friend.description ? `：${friend.description}` : ""}`}>
 									<div class="friend-avatar">
-										{friend.avatar ? (
-											<img src={friend.avatar.startsWith("/") ? url(friend.avatar) : friend.avatar} alt={`${friend.name} 的头像`} loading="lazy" referrerpolicy="no-referrer" />
-										) : (
-											<span aria-hidden="true">{friend.name.slice(0, 1)}</span>
-										)}
+										{(() => {
+											const icon = friend.avatar ? (friend.avatar.startsWith("/") ? url(friend.avatar) : friend.avatar) : faviconOf(friend.url);
+											return icon ? (
+												<img
+													src={icon}
+													alt={`${friend.name} 的图标`}
+													loading="lazy"
+													referrerpolicy="no-referrer"
+													data-letter={friend.name.slice(0, 1)}
+													onerror="this.replaceWith(Object.assign(document.createElement('span'),{textContent:this.dataset.letter,ariaHidden:'true'}))"
+												/>
+											) : (
+												<span aria-hidden="true">{friend.name.slice(0, 1)}</span>
+											);
+										})()}
 									</div>
 									<span class="friend-name">{friend.name}</span>
 								</a>
