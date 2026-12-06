@@ -3,8 +3,16 @@ import { authenticate, corsHeaders, deleteRepoFile, handleError, json, listRepoD
 const imageExtensions = ["svg", "jpg", "jpeg", "png", "gif", "webp", "avif"];
 const audioExtensions = ["mp3", "m4a", "ogg", "wav", "flac", "aac"];
 
-// public/images 下还可能有 uploads 之类的一层子目录，逐个列出来。
-const imageDirectories = ["public/images", "public/images/uploads"];
+// 图片按用途分目录：posts 文章配图 / avatars 头像 / sites 网站图标；
+// uploads 与 images 根目录是历史文件，统一归到 others。
+const imageCategoryByDirectory: Record<string, string> = {
+	"public/images/posts": "posts",
+	"public/images/avatars": "avatars",
+	"public/images/sites": "sites",
+	"public/images/uploads": "others",
+	"public/images": "others",
+};
+const imageDirectories = Object.keys(imageCategoryByDirectory);
 const audioDirectories = ["public/audio"];
 
 export type MediaItem = {
@@ -12,6 +20,8 @@ export type MediaItem = {
 	path: string;
 	url: string;
 	size: number;
+	/** posts 文章配图 / avatars 头像 / sites 网站图标 / others 历史文件 / audio 音频 */
+	category: string;
 };
 
 function extensionOf(name: string) {
@@ -23,17 +33,18 @@ function publicUrl(repoPath: string) {
 	return `/${repoPath.replace(/^public\//, "")}`;
 }
 
-async function collect(env: Env, directories: string[], extensions: string[]): Promise<MediaItem[]> {
+async function collect(env: Env, directories: string[], extensions: string[], fallbackCategory: string): Promise<MediaItem[]> {
 	const seen = new Set<string>();
 	const items: MediaItem[] = [];
 	for (const directory of directories) {
+		const category = imageCategoryByDirectory[directory] || fallbackCategory;
 		const entries = await listRepoDirectory(env, directory);
 		for (const entry of entries) {
 			if (entry.type !== "file") continue;
 			if (!extensions.includes(extensionOf(entry.name))) continue;
 			if (seen.has(entry.path)) continue;
 			seen.add(entry.path);
-			items.push({ name: entry.name, path: entry.path, url: publicUrl(entry.path), size: entry.size });
+			items.push({ name: entry.name, path: entry.path, url: publicUrl(entry.path), size: entry.size, category });
 		}
 	}
 	return items.sort((left, right) => left.name.localeCompare(right.name, "zh-Hans-CN"));
@@ -44,8 +55,8 @@ export const onRequestGet = async ({ request, env }: Context) => {
 	if (!(await authenticate(request, env))) return unauthorized();
 	try {
 		const [images, audio] = await Promise.all([
-			collect(env, imageDirectories, imageExtensions),
-			collect(env, audioDirectories, audioExtensions),
+			collect(env, imageDirectories, imageExtensions, "others"),
+			collect(env, audioDirectories, audioExtensions, "audio"),
 		]);
 		return json({ images, audio }, 200, corsHeaders);
 	} catch (error) {

@@ -131,7 +131,14 @@ const escapeHtml = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (
 		"'": "&#39;",
 	}[character] || character));
 	const tagsFromInput = (value: string) => value.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean);
-	type MediaItem = { name: string; path: string; url: string; size: number };
+	type MediaItem = { name: string; path: string; url: string; size: number; category?: string };
+/** 图片按用途分目录存放 */
+const MEDIA_CATEGORIES = [
+	{ key: "posts", label: "文章配图", hint: "正文与封面用" },
+	{ key: "avatars", label: "头像", hint: "常用网站头像等" },
+	{ key: "sites", label: "网站图标", hint: "常用网站图标" },
+	{ key: "others", label: "其它", hint: "历史文件" },
+] as const;
 
 // 编辑模式偏好：默认进编辑器就开实时预览，用户手动切回源码后记住选择
 const EDITOR_MODE_KEY = "fengzhan-editor-mode";
@@ -218,6 +225,8 @@ const iconPaths: Record<string, string> = {
 		private kind: CollectionName = "posts";
 		/** 素材库是独立视图，不参与文章/日记的 kind 切换。 */
 		private mediaView = false;
+		/** 素材库上传图片时选的目录：重渲染后要保持住。 */
+		private mediaCategory = "posts";
 		/** 新建一条时的临时草稿：确认后才进列表，避免误点留下空白卡。 */
 		private recordDraft: ModuleRecord | null = null;
 		private mediaUploading = "";
@@ -248,6 +257,8 @@ const iconPaths: Record<string, string> = {
 		private moduleLoading = false;
 		/** 模块表单里的记录（音乐 / 荣誉墙 / 常用网站 / 留言板）。 */
 		private moduleRecords: ModuleRecord[] = [];
+		/** 展开着表单的记录下标：列表默认收起，只显示名称与副标题。 */
+		private expandedRecords = new Set<number>();
 		/** 素材库选择弹窗：选中后写回哪条记录的哪个字段。 */
 		private mediaPicker: { kind: "image" | "audio"; index: number; key: string } | null = null;
 		private pickerImages: MediaItem[] = [];
@@ -439,14 +450,23 @@ const iconPaths: Record<string, string> = {
 			const notice = this.mediaNotice
 				? `<p class="admin-notice">${escapeHtml(this.mediaNotice)}</p>`
 				: "";
-			const imageCards = this.mediaImages.map((item) => `<figure class="admin-media-card">
+			const imageCard = (item: MediaItem) => `<figure class="admin-media-card">
 				<img src="${escapeHtml(item.url)}" alt="${escapeHtml(item.name)}" loading="lazy" decoding="async" />
 				<figcaption>
 					<strong title="${escapeHtml(item.name)}">${escapeHtml(item.name)}</strong>
 					<button class="admin-media-path" data-copy="${escapeHtml(item.url)}" type="button" title="点击复制路径">${escapeHtml(item.url)}</button>
 					<span class="admin-media-actions"><small>${formatBytes(item.size)}</small><button class="admin-media-link" data-copy="${escapeHtml(`![${item.name.replace(/\.[^.]+$/, "")}](${item.url})`)}" type="button">复制 Markdown</button><button class="admin-media-link admin-media-del" data-media-delete="${escapeHtml(item.path)}" type="button">删除</button></span>
 				</figcaption>
-			</figure>`).join("");
+			</figure>`;
+			const imageSections = MEDIA_CATEGORIES
+				.map((group) => ({ ...group, items: this.mediaImages.filter((item) => (item.category || "others") === group.key) }))
+				.filter((group) => group.items.length)
+				.map(
+					(group) => `<section class="admin-media-section"><h2>${group.label}<small>${group.hint} · ${group.items.length} 张</small></h2>
+					<div class="admin-media-grid">${group.items.map(imageCard).join("")}</div>
+				</section>`,
+				)
+				.join("");
 			const audioRows = this.mediaAudio.map((item) => `<div class="admin-media-row">
 				<div class="admin-media-row-main">
 					<strong>${escapeHtml(item.name)}</strong>
@@ -458,13 +478,11 @@ const iconPaths: Record<string, string> = {
 			</div>`).join("");
 			editor.innerHTML = `<div class="admin-editor-topbar">
 				<span class="admin-save-state" role="status">${escapeHtml(stateText)}</span>
-				<div class="admin-editor-actions"><button class="admin-secondary-button" data-media-upload="image" type="button">${icon("upload")} 上传图片</button><button class="admin-secondary-button" data-media-upload="audio" type="button">${icon("upload")} 上传音频</button><button class="admin-secondary-button" data-media-refresh type="button">刷新列表</button><input class="admin-hidden-file" type="file" accept="image/jpeg,image/png,image/gif,image/webp,image/avif" data-media-input="image" /><input class="admin-hidden-file" type="file" accept="audio/mpeg,audio/mp4,audio/ogg,audio/wav,audio/flac,audio/aac" data-media-input="audio" /></div>
+				<div class="admin-editor-actions"><label class="admin-media-category">上传图片到<select data-media-category><option value="posts"${this.mediaCategory === "posts" ? " selected" : ""}>文章配图</option><option value="avatars"${this.mediaCategory === "avatars" ? " selected" : ""}>头像</option><option value="sites"${this.mediaCategory === "sites" ? " selected" : ""}>网站图标</option></select></label><button class="admin-secondary-button" data-media-upload="image" type="button">${icon("upload")} 上传图片</button><button class="admin-secondary-button" data-media-upload="audio" type="button">${icon("upload")} 上传音频</button><button class="admin-secondary-button" data-media-refresh type="button">刷新列表</button><input class="admin-hidden-file" type="file" accept="image/jpeg,image/png,image/gif,image/webp,image/avif" data-media-input="image" /><input class="admin-hidden-file" type="file" accept="audio/mpeg,audio/mp4,audio/ogg,audio/wav,audio/flac,audio/aac" data-media-input="audio" /></div>
 			</div>
 			${notice}
 			<div class="admin-media">
-				<section class="admin-media-section"><h2>图片<small>点在路径上即可复制；封面、头像、正文都能直接用</small></h2>
-					${this.mediaImages.length ? `<div class="admin-media-grid">${imageCards}</div>` : `<p class="admin-media-empty">还没有图片，去文章编辑器里粘贴或上传一张吧。</p>`}
-				</section>
+				${imageSections || `<section class="admin-media-section"><h2>图片<small>点在路径上即可复制；封面、头像、正文都能直接用</small></h2><p class="admin-media-empty">还没有图片，去文章编辑器里粘贴或上传一张吧。</p></section>`}
 				<section class="admin-media-section"><h2>音频<small>歌单里的 url 字段填这里的路径</small></h2>
 					${this.mediaAudio.length ? `<div class="admin-media-list">${audioRows}</div>` : `<p class="admin-media-empty">还没有音频，去音乐管理里上传一首吧。</p>`}
 				</section>
@@ -595,6 +613,7 @@ const iconPaths: Record<string, string> = {
 				if (!response.ok || typeof data.source !== "string") throw new Error(data.error || "配置读取失败。");
 				this.dataSha = data.sha || "";
 				this.moduleRecords = normalizeModuleRecords(module, parseModuleRecords(data.source));
+			this.expandedRecords.clear();
 				this.moduleLoading = false;
 				this.moduleState = "配置编辑";
 				this.renderModuleEditor();
@@ -634,29 +653,49 @@ const iconPaths: Record<string, string> = {
 			return `<label class="admin-field${wide}"><span class="admin-field-label">${escapeHtml(field.label)}${required}</span><span class="admin-field-row">${control}${mediaButton}${audioButton}</span>${hint}</label>`;
 		}
 
-		/** 列表型模块：一条记录一张表单卡，可上移 / 下移 / 删除。 */
+		/** 列表型模块：默认收起成一行摘要，点左侧按钮才展开表单。 */
 		private renderModuleCards(module: AdminModule) {
 			const fields = getModuleFields(module);
 			if (!this.moduleRecords.length) {
 				return `<div class="admin-list-empty"><strong>还没有条目</strong><span>点右上角「+ 新增一条」开始添加。</span></div>`;
 			}
 			const cards = this.moduleRecords.map((record, index) => {
-				const summary = String(record.title || record.name || record.issuer || "").trim() || `第 ${index + 1} 条`;
+				const title = String(record.title || record.name || record.issuer || "").trim() || `第 ${index + 1} 条`;
+				const subtitle = this.moduleRecordSubtitle(module, record);
+				const expanded = this.expandedRecords.has(index);
 				const inputs = fields.map((field) => this.renderModuleField(field, record, index)).join("");
-				return `<article class="admin-record-card">
-					<header class="admin-record-head">
-						<span class="admin-record-index">${String(index + 1).padStart(2, "0")}</span>
-						<strong>${escapeHtml(summary)}</strong>
-						<div class="admin-record-actions">
-							<button class="admin-icon-button" data-module-action="move-up" data-record-index="${index}" type="button" aria-label="上移"${index === 0 ? " disabled" : ""}>↑</button>
-							<button class="admin-icon-button" data-module-action="move-down" data-record-index="${index}" type="button" aria-label="下移"${index === this.moduleRecords.length - 1 ? " disabled" : ""}>↓</button>
-							<button class="admin-icon-button admin-record-remove" data-module-action="remove-record" data-record-index="${index}" type="button" aria-label="删除这条">✕</button>
-						</div>
-					</header>
-					<div class="admin-form-grid">${inputs}</div>
-				</article>`;
+				return `<article class="admin-record-card${expanded ? " is-open" : ""}">
+						<header class="admin-record-head">
+							<span class="admin-record-index">${String(index + 1).padStart(2, "0")}</span>
+							<span class="admin-record-summary"><strong>${escapeHtml(title)}</strong>${subtitle ? `<small>${escapeHtml(subtitle)}</small>` : ""}</span>
+							<div class="admin-record-actions">
+								<button class="admin-icon-button admin-record-toggle" data-module-action="toggle-record" data-record-index="${index}" type="button" aria-expanded="${expanded ? "true" : "false"}" aria-label="${expanded ? "收起这条" : "编辑这条"}" title="${expanded ? "收起这条" : "编辑这条"}">${expanded ? "▾" : "▤"}</button>
+								<button class="admin-icon-button" data-module-action="move-up" data-record-index="${index}" type="button" aria-label="上移"${index === 0 ? " disabled" : ""}>↑</button>
+								<button class="admin-icon-button" data-module-action="move-down" data-record-index="${index}" type="button" aria-label="下移"${index === this.moduleRecords.length - 1 ? " disabled" : ""}>↓</button>
+								<button class="admin-icon-button admin-record-remove" data-module-action="remove-record" data-record-index="${index}" type="button" aria-label="删除这条">✕</button>
+							</div>
+						</header>
+						<div class="admin-form-grid"${expanded ? "" : " hidden"}>${inputs}</div>
+					</article>`;
 			}).join("");
 			return `<div class="admin-module-cards">${cards}</div>`;
+		}
+
+		/** 收起时显示的第二行小字：音乐给歌手，荣誉墙给颁发方，常用网站给域名。 */
+		private moduleRecordSubtitle(module: AdminModule, record: ModuleRecord) {
+			const pick = (key: string) => String(record[key] ?? "").trim();
+			if (module === "music") return pick("artist");
+			if (module === "honors") return [pick("issuer"), pick("date")].filter(Boolean).join(" · ");
+			if (module === "friends") {
+				const link = pick("url");
+				if (!link) return pick("category");
+				try {
+					return new URL(link, window.location.origin).host.replace(/^www\./, "");
+				} catch {
+					return pick("category");
+				}
+			}
+			return "";
 		}
 
 		/** 留言板只有一个配置块，直接渲染成一组字段。 */
@@ -793,6 +832,10 @@ const iconPaths: Record<string, string> = {
 
 		/** 素材库里的文件输入变化 → 直接上传。 */
 		private handleChange(event: Event) {
+			if (event.target instanceof HTMLSelectElement && event.target.hasAttribute("data-media-category")) {
+				this.mediaCategory = event.target.value;
+				return;
+			}
 			if (!(event.target instanceof HTMLInputElement)) return;
 			if (event.target.dataset.recordKey === "url") {
 				this.fillMusicFromPath(event.target);
@@ -825,6 +868,8 @@ const iconPaths: Record<string, string> = {
 			try {
 				const form = new FormData();
 				form.append("file", file);
+				// 素材库上传图片时按顶栏选的目录归类
+				if (kind === "image") form.append("category", this.mediaCategory);
 				const response = await fetch(kind === "image" ? "/api/admin/images" : "/api/admin/music", { method: "POST", credentials: "same-origin", body: form });
 				const data = (await response.json()) as { uploaded?: boolean; name?: string; url?: string; error?: string };
 				if (!response.ok || !data.uploaded || !data.url) throw new Error(data.error || "上传失败。");
@@ -971,7 +1016,7 @@ const iconPaths: Record<string, string> = {
 						<button type="button" data-format="link" title="插入链接" aria-label="插入链接">${icon("link")}</button>
 						<button type="button" data-format="code" title="\u4ee3\u7801" aria-label="\u4ee3\u7801">&lt;/&gt;</button>
 						<button type="button" data-image-target="body" title="插入本地图片" aria-label="插入本地图片">▧</button>
-						<button type="button" data-mode-toggle title="源码 / 实时预览切换" aria-label="切换编辑模式">实时</button>
+						<button type="button" data-mode-toggle data-mode="source" title="源码 / 实时预览切换" aria-label="切换编辑模式" aria-pressed="false"><svg class="admin-mode-glyph" data-mode-glyph="live" viewBox="0 0 24 24" aria-hidden="true"><path d="M2.3 12S6 6.3 12 6.3 21.7 12 21.7 12 18 17.7 12 17.7 2.3 12 2.3 12Z"/><circle cx="12" cy="12" r="2.6"/></svg><svg class="admin-mode-glyph" data-mode-glyph="source" viewBox="0 0 24 24" aria-hidden="true"><path d="m9.3 8.3-4 3.7 4 3.7"/><path d="m14.7 8.3 4 3.7-4 3.7"/></svg><span class="admin-mode-spinner" aria-hidden="true"></span></button>
 						<button type="button" data-format="table" title="\u8868\u683c" aria-label="\u8868\u683c">\u25a6</button>
 						<button type="button" data-format="rule" title="\u5206\u5272\u7ebf" aria-label="\u5206\u5272\u7ebf">\u2014</button>
 						<span class="admin-word-count" data-word-count></span>
@@ -1030,16 +1075,18 @@ const iconPaths: Record<string, string> = {
 		private updateModeButtons() {
 			const button = this.querySelector<HTMLButtonElement>("[data-mode-toggle]");
 			if (!button) return;
+			const state = this.liveLoading ? "loading" : this.liveMode ? "live" : "source";
+			button.dataset.mode = state;
 			button.classList.toggle("is-active", this.liveMode);
-			// 首次加载 CodeMirror 要下几百 KB，按钮先给个「加载中…」，别让人以为点了没反应
 			button.disabled = this.liveLoading;
 			button.classList.toggle("is-loading", this.liveLoading);
-			button.textContent = this.liveLoading ? "加载中…" : this.liveMode ? "源码" : "实时";
-			const label = this.liveMode ? "回到源码编辑" : "实时预览（光标所在行显示源码）";
+			button.setAttribute("aria-pressed", this.liveMode ? "true" : "false");
+			// 首次加载 CodeMirror 要下几百 KB，图标换成转圈，别让人以为点了没反应
+			const label = this.liveLoading ? "正在加载实时预览…" : this.liveMode ? "回到源码编辑" : "实时预览（光标所在行显示源码）";
 			button.title = label;
 			button.setAttribute("aria-label", label);
 		}
-	
+
 		/** 懒加载实时预览模块：CodeMirror 只在第一次切到实时模式时才下载。 */
 		private async loadLivePreviewModule() {
 			if (!this.livePreviewModule) {
@@ -1130,6 +1177,7 @@ const iconPaths: Record<string, string> = {
 			const form = new FormData();
 			const extension = file.type === "image/jpeg" ? ".jpg" : `.${file.type.split("/")[1] || "png"}`;
 			form.append("file", new File([file], `live-${Date.now()}${extension}`, { type: file.type }));
+			form.append("category", "posts");
 			const response = await fetch("/api/admin/images", { method: "POST", credentials: "same-origin", body: form });
 			const data = (await response.json().catch(() => ({}))) as { url?: string; message?: string };
 			if (!response.ok || !data.url) throw new Error(data.message || "图片上传失败。");
@@ -1364,7 +1412,7 @@ const iconPaths: Record<string, string> = {
 					<header class="admin-modal-head"><strong>${title}</strong><button class="admin-icon-button" data-image-action="cancel" type="button" aria-label="关闭">✕</button></header>
 					<div class="admin-modal-body">
 						<label class="admin-upload-file-label">选择图片文件<input type="file" accept="image/jpeg,image/png,image/gif,image/webp,image/avif,.jpg,.jpeg,.png,.gif,.webp,.avif" data-image-file /></label>
-						<small class="admin-upload-hint">支持 jpg / png / gif / webp / avif，单个文件不超过 20 MiB。图片会提交到仓库的 public/images/uploads/，等下次构建完成后才能访问。</small>
+						<small class="admin-upload-hint">支持 jpg / png / gif / webp / avif，单个文件不超过 20 MiB。图片按用途存到仓库 public/images/ 下的 posts（文章配图）、avatars（头像）、sites（网站图标）目录，等下次构建完成后才能访问。</small>
 						<small class="admin-upload-status" data-image-status role="status">${escapeHtml(this.imageStatus)}</small>
 					</div>
 					<footer class="admin-modal-foot"><button class="admin-secondary-button" data-image-action="pick-library" type="button">从素材库选</button><button class="admin-secondary-button" data-image-action="cancel" type="button">取消</button><button class="admin-primary-button" data-image-action="confirm" type="button">开始上传</button></footer>
@@ -1422,6 +1470,8 @@ const iconPaths: Record<string, string> = {
 			try {
 				const form = new FormData();
 				form.append("file", file);
+				// 正文插图与封面图都归到「文章配图」目录
+				form.append("category", "posts");
 				const response = await fetch("/api/admin/images", { method: "POST", credentials: "same-origin", body: form });
 				const data = await response.json() as { uploaded?: boolean; url?: string; name?: string; error?: string };
 				if (!response.ok || !data.uploaded || !data.url) throw new Error(data.error || "图片上传失败。");
@@ -1653,6 +1703,7 @@ const iconPaths: Record<string, string> = {
 			const stamped = new File([file], `paste-${Date.now()}${extension}`, { type: file.type });
 			const form = new FormData();
 			form.append("file", stamped);
+			form.append("category", "posts");
 			const response = await fetch("/api/admin/images", { method: "POST", credentials: "same-origin", body: form });
 			const data = await response.json() as { uploaded?: boolean; url?: string; error?: string };
 			if (!response.ok || !data.uploaded || !data.url) throw new Error(data.error || "图片上传失败。");
@@ -1974,7 +2025,13 @@ const iconPaths: Record<string, string> = {
 				return;
 			}
 			if (button.dataset.moduleAction === "add-record-confirm") {
+				const before = this.moduleRecords.length;
 				await this.commitRecordDraft();
+				// 新增成功就把这条展开，省一次点击
+				if (this.moduleRecords.length > before) {
+					this.expandedRecords.add(this.moduleRecords.length - 1);
+					this.renderModuleEditor();
+				}
 				return;
 			}
 			if (button.dataset.moduleAction === "add-record-cancel") {
@@ -1983,10 +2040,20 @@ const iconPaths: Record<string, string> = {
 				this.renderModuleEditor();
 				return;
 			}
+			if (button.dataset.moduleAction === "toggle-record") {
+				const index = Number(button.dataset.recordIndex);
+				if (Number.isInteger(index)) {
+					if (this.expandedRecords.has(index)) this.expandedRecords.delete(index);
+					else this.expandedRecords.add(index);
+					this.renderModuleEditor();
+				}
+				return;
+			}
 			if (button.dataset.moduleAction === "remove-record") {
 				const index = Number(button.dataset.recordIndex);
 				if (Number.isInteger(index)) {
 					this.moduleRecords.splice(index, 1);
+					this.expandedRecords.clear();
 					this.moduleState = "未保存";
 					this.renderModuleEditor();
 				}
@@ -1998,6 +2065,7 @@ const iconPaths: Record<string, string> = {
 				if (Number.isInteger(index) && next >= 0 && next < this.moduleRecords.length) {
 					const [record] = this.moduleRecords.splice(index, 1);
 					this.moduleRecords.splice(next, 0, record);
+					this.expandedRecords.clear();
 					this.moduleState = "未保存";
 					this.renderModuleEditor();
 				}
@@ -2524,4 +2592,30 @@ const iconPaths: Record<string, string> = {
 	.admin-dark .admin-live-host { border-color: #4c5c65; color: #dbe6ea; background: #222c33; }
 	/* 后台没有 --primary 变量，这里用固定主色，避免白字白底看不见 */
 	.admin-markdown-toolbar button[data-mode-toggle].is-active { color: #fff; background: #2f7fbc; border-color: #2f7fbc; }
+	/* 源码 / 实时切换按钮：只显示图标，靠 data-mode 决定露哪一枚 */
+	.admin-markdown-toolbar button[data-mode-toggle] { display: grid; place-items: center; }
+	.admin-markdown-toolbar button[data-mode-toggle] .admin-mode-glyph { width: 1rem; height: 1rem; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+	.admin-markdown-toolbar button[data-mode-toggle] [data-mode-glyph="source"] { display: none; }
+	.admin-markdown-toolbar button[data-mode-toggle][data-mode="live"] [data-mode-glyph="live"] { display: none; }
+	.admin-markdown-toolbar button[data-mode-toggle][data-mode="live"] [data-mode-glyph="source"] { display: block; }
+	.admin-markdown-toolbar button[data-mode-toggle][data-mode="loading"] .admin-mode-glyph { display: none; }
+	.admin-mode-spinner { display: none; width: .82rem; height: .82rem; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: admin-mode-spin .7s linear infinite; }
+	.admin-markdown-toolbar button[data-mode-toggle][data-mode="loading"] .admin-mode-spinner { display: block; }
+	@keyframes admin-mode-spin { to { transform: rotate(360deg); } }
+	/* 模块卡片收起态：只留序号、名称、副标题与操作按钮 */
+	.admin-record-summary { flex: 1 1 auto; display: flex; flex-direction: column; gap: .08rem; min-width: 0; }
+	.admin-record-summary strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #33454e; font-size: .82rem; }
+	.admin-record-summary small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #7d909a; font-size: .7rem; }
+	.admin-record-card:not(.is-open) { padding: .5rem .7rem; }
+	.admin-record-card:not(.is-open) .admin-record-head { margin-bottom: 0; }
+	.admin-record-card:not(.is-open) .admin-form-grid { display: none; }
+	.admin-record-toggle { color: #4f7fa6; }
+	.admin-record-card.is-open .admin-record-toggle { color: #2f7fbc; background: #eaf3fb; }
+	.admin-dark .admin-record-summary strong { color: #dbe6ea; }
+	.admin-dark .admin-record-summary small { color: #8fa3ad; }
+	/* 素材库顶栏的上传目录选择 */
+	.admin-media-category { display: inline-flex; align-items: center; gap: .35rem; color: #6c828d; font-size: .72rem; }
+	.admin-media-category select { padding: .3rem .4rem; border: 1px solid #dce7eb; border-radius: .45rem; color: #2f3f47; background: #fff; font-family: inherit; font-size: .72rem; }
+	.admin-dark .admin-media-category { color: #9fb0b8; }
+	.admin-dark .admin-media-category select { border-color: #4c5c65; color: #dbe6ea; background: #2c3a42; }
 </style>

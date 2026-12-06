@@ -11,14 +11,16 @@ import {
 } from "./_shared";
 
 /**
- * 上传本地图片到仓库的 public/images/uploads/。
- * 用法：POST /api/admin/images（multipart/form-data，字段名 file）
+ * 上传本地图片到仓库，按用途分目录存：文章配图 / 头像 / 网站图标。
+ * 用法：POST /api/admin/images（multipart/form-data，字段 file，可选字段 category）
  * 返回 { uploaded, name, url }，url 可以直接写进 Markdown 或封面地址。
  */
 const allowedExtensions = ["jpg", "jpeg", "png", "gif", "webp", "avif"];
 // 图片超过 20 MiB 已经明显拖慢页面，这里比 Cloudflare Pages 的 25 MiB 硬上限更严。
 const maxImageBytes = 20 * 1024 * 1024;
-const uploadDir = "public/images/uploads";
+// 图片按用途分开存，素材库里也按这个分组展示；未指定时落到文章配图。
+const imageCategories = ["posts", "avatars", "sites"] as const;
+type ImageCategory = (typeof imageCategories)[number];
 
 function fail(message: string, status = 400) {
 	return json({ error: message }, status, corsHeaders);
@@ -31,6 +33,11 @@ export const onRequestPost = async ({ request, env }: Context) => {
 			return fail("请用表单方式上传图片。");
 		}
 		const form = await request.formData();
+		const rawCategory = String(form.get("category") || "posts");
+		const category = (imageCategories as readonly string[]).includes(rawCategory)
+			? (rawCategory as ImageCategory)
+			: "posts";
+		const uploadDir = `public/images/${category}`;
 		const upload = form.get("file");
 		if (!upload || typeof upload !== "object" || !("arrayBuffer" in upload) || !("name" in upload)) {
 			return fail("请选择一张图片。");
@@ -69,7 +76,7 @@ export const onRequestPost = async ({ request, env }: Context) => {
 			if (await repoFileSha(env, target)) continue;
 			try {
 				await writeBinaryFile(env, target, bytes, `上传图片：${name}`);
-				return json({ uploaded: true, name, url: `/images/uploads/${name.split("/").map(encodeURIComponent).join("/")}` }, 201, corsHeaders);
+				return json({ uploaded: true, name, url: `/images/${category}/${name.split("/").map(encodeURIComponent).join("/")}` }, 201, corsHeaders);
 			} catch (error) {
 				if (error instanceof GithubError && (error.status === 409 || error.status === 422)) continue;
 				throw error;
