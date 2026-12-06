@@ -249,8 +249,13 @@ async function handle(request: Request, env: Env) {
 		// 页面读不到也没关系，后面还有 /favicon.ico 兜底
 	}
 	if (!icons.length) {
+		// 页面读不到（比如对方屏蔽了机房 IP）时，按常见路径给几个候选：
+		// 后台只用 <img> 显示、点击时按「存不了就直接引用对方地址」处理，所以多给几个没有副作用，
+		// 404 的那些会被前端自动剔掉。
 		try {
-			icons = [new URL("/favicon.ico", parsed.url.toString()).toString()];
+			icons = ["/favicon.ico", "/apple-touch-icon.png", "/apple-touch-icon-precomposed.png", "/favicon-32x32.png", "/favicon.png"].map((path) =>
+				new URL(path, parsed.url.toString()).toString(),
+			);
 		} catch {
 			icons = [];
 		}
@@ -265,7 +270,8 @@ async function handle(request: Request, env: Env) {
 	}
 
 	// 2. 依次尝试下载，第一个能用的就落库
-	for (const iconUrl of icons) {
+	// 兜底候选可能有 5 个，服务端最多试 3 个，别让保存等太久。
+	for (const iconUrl of icons.slice(0, 3)) {
 		// 单个图标下载失败（断网、403、超时）不该让整个请求失败，继续试下一个。
 		let stored: Awaited<ReturnType<typeof storeIcon>> = null;
 		try {
