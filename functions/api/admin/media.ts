@@ -3,17 +3,22 @@ import { authenticate, corsHeaders, deleteRepoFile, handleError, json, listRepoD
 const imageExtensions = ["svg", "jpg", "jpeg", "png", "gif", "webp", "avif"];
 const audioExtensions = ["mp3", "m4a", "ogg", "wav", "flac", "aac"];
 
-// 图片按用途分目录：posts 文章配图 / avatars 头像 / sites 网站图标；
-// uploads 与 images 根目录是历史文件，统一归到 others。
-const imageCategoryByDirectory: Record<string, string> = {
-	"public/images/posts": "posts",
-	"public/images/avatars": "avatars",
-	"public/images/sites": "sites",
-	"public/images/uploads": "others",
-	"public/images": "others",
-};
-const imageDirectories = Object.keys(imageCategoryByDirectory);
+// 图片目录由仓库实时发现：public/images 下的每个一级子目录都算一个分类，
+// 分类名就是目录名（posts 文章配图 / diary 日记配图 / avatars 头像 / sites 网站图标 / 自定义目录）；
+// images 根目录与历史 uploads 归到 others。
+const imageRoot = "public/images";
+const legacyDirectories = new Set([imageRoot, `${imageRoot}/uploads`]);
 const audioDirectories = ["public/audio"];
+
+async function imageDirectoriesOf(env: Env): Promise<string[]> {
+	const root = await listRepoDirectory(env, imageRoot);
+	const directories = [imageRoot, ...root.filter((entry) => entry.type === "dir").map((entry) => `${imageRoot}/${entry.name}`)];
+	if (!directories.includes(`${imageRoot}/uploads`)) {
+		const uploads = await listRepoDirectory(env, `${imageRoot}/uploads`).catch(() => []);
+		if (uploads.length) directories.push(`${imageRoot}/uploads`);
+	}
+	return directories;
+}
 
 export type MediaItem = {
 	name: string;
@@ -37,7 +42,8 @@ async function collect(env: Env, directories: string[], extensions: string[], fa
 	const seen = new Set<string>();
 	const items: MediaItem[] = [];
 	for (const directory of directories) {
-		const category = imageCategoryByDirectory[directory] || fallbackCategory;
+		const folderName = directory.slice(directory.lastIndexOf("/") + 1);
+		const category = legacyDirectories.has(directory) ? fallbackCategory : folderName || fallbackCategory;
 		const entries = await listRepoDirectory(env, directory);
 		for (const entry of entries) {
 			if (entry.type !== "file") continue;
@@ -55,7 +61,7 @@ export const onRequestGet = async ({ request, env }: Context) => {
 	if (!(await authenticate(request, env))) return unauthorized();
 	try {
 		const [images, audio] = await Promise.all([
-			collect(env, imageDirectories, imageExtensions, "others"),
+			collect(env, await imageDirectoriesOf(env), imageExtensions, "others"),
 			collect(env, audioDirectories, audioExtensions, "audio"),
 		]);
 		return json({ images, audio }, 200, corsHeaders);

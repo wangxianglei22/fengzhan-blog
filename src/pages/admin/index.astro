@@ -133,6 +133,13 @@ const escapeHtml = (value: unknown) => String(value ?? "").replace(/[&<>"']/g, (
 	const tagsFromInput = (value: string) => value.split(/[,，]/).map((tag) => tag.trim()).filter(Boolean);
 	type MediaItem = { name: string; path: string; url: string; size: number; category?: string };
 /** 图片按用途分目录存放 */
+const MEDIA_CATEGORY_LABELS: Record<string, { label: string; hint: string }> = {
+	posts: { label: "文章配图", hint: "正文与封面用" },
+	diary: { label: "日记配图", hint: "日记正文用" },
+	avatars: { label: "头像", hint: "常用网站头像等" },
+	sites: { label: "网站图标", hint: "常用网站图标" },
+	others: { label: "其它", hint: "历史文件" },
+};
 const MEDIA_CATEGORIES = [
 	{ key: "posts", label: "文章配图", hint: "正文与封面用" },
 	{ key: "avatars", label: "头像", hint: "常用网站头像等" },
@@ -225,8 +232,10 @@ const iconPaths: Record<string, string> = {
 		private kind: CollectionName = "posts";
 		/** 素材库是独立视图，不参与文章/日记的 kind 切换。 */
 		private mediaView = false;
-		/** 素材库上传图片时选的目录：重渲染后要保持住。 */
-		private mediaCategory = "posts";
+		// 素材库上传时的目标位置：文件夹可自己输入（不存在会自动新建），文件名可留空用原文件名。
+		private mediaFolder = "posts";
+		private mediaFileName = "";
+		// 素材库上传时的目标位置：文件夹可自己输入（不存在会自动新建），文件名可留空用原文件名。
 		/** 新建一条时的临时草稿：确认后才进列表，避免误点留下空白卡。 */
 		private recordDraft: ModuleRecord | null = null;
 		private mediaUploading = "";
@@ -466,7 +475,10 @@ const iconPaths: Record<string, string> = {
 					<span class="admin-media-actions"><small>${formatBytes(item.size)}</small><button class="admin-media-link" data-copy="${escapeHtml(`![${item.name.replace(/\.[^.]+$/, "")}](${item.url})`)}" type="button">复制 Markdown</button><button class="admin-media-link admin-media-del" data-media-delete="${escapeHtml(item.path)}" type="button">删除</button></span>
 				</figcaption>
 			</figure>`;
-			const imageSections = MEDIA_CATEGORIES
+			const mediaFolderOptions = Array.from(
+			new Set(["posts", "diary", "avatars", "sites", ...this.mediaImages.map((item) => item.category || "others")]),
+		).filter(Boolean);
+		const imageSections = MEDIA_CATEGORIES
 				.map((group) => ({ ...group, items: this.mediaImages.filter((item) => (item.category || "others") === group.key) }))
 				.filter((group) => group.items.length)
 				.map(
@@ -484,13 +496,24 @@ const iconPaths: Record<string, string> = {
 				<audio controls preload="none" src="${escapeHtml(item.url)}"></audio>
 				<button class="admin-icon-button admin-danger-button" data-media-delete="${escapeHtml(item.path)}" type="button" aria-label="删除音频" title="删除音频">${icon("trash")}</button>
 			</div>`).join("");
+			const customFolders = Array.from(new Set(this.mediaImages.map((item) => item.category || "others"))).filter(
+			(folder) => !(folder in MEDIA_CATEGORY_LABELS),
+		);
+		const customSections = customFolders
+			.map((folder) => {
+				const items = this.mediaImages.filter((item) => (item.category || "others") === folder);
+				return items.length
+					? `<section class="admin-media-section"><h2>${escapeHtml(folder)}<small>自定义目录 · ${items.length} 张</small></h2><div class="admin-media-grid">${items.map(imageCard).join("")}</div></section>`
+					: "";
+			})
+			.join("");
 			editor.innerHTML = `<div class="admin-editor-topbar">
 				<span class="admin-save-state" role="status">${escapeHtml(stateText)}</span>
-				<div class="admin-editor-actions"><button class="admin-secondary-button" data-media-upload="image" data-media-category-pick="posts" type="button">${icon("upload")} 上传文章图</button><button class="admin-secondary-button" data-media-upload="image" data-media-category-pick="avatars" type="button">${icon("upload")} 上传头像</button><button class="admin-secondary-button" data-media-upload="image" data-media-category-pick="sites" type="button">${icon("upload")} 上传网站图标</button><button class="admin-secondary-button" data-media-upload="audio" type="button">${icon("upload")} 上传音频</button><button class="admin-secondary-button" data-media-refresh type="button">刷新列表</button><input class="admin-hidden-file" type="file" accept="image/jpeg,image/png,image/gif,image/webp,image/avif" data-media-input="image" /><input class="admin-hidden-file" type="file" accept="audio/mpeg,audio/mp4,audio/ogg,audio/wav,audio/flac,audio/aac" data-media-input="audio" /></div>
+				<div class="admin-editor-actions"><label class="admin-media-target">保存到<input class="admin-media-target-input" data-media-folder value="${escapeHtml(this.mediaFolder)}" list="admin-media-folders" placeholder="posts" title="可以自己输入文件夹，比如 posts、diary、avatars；不存在会自动新建" /></label><datalist id="admin-media-folders">${mediaFolderOptions.map((name) => `<option value="${escapeHtml(name)}"></option>`).join("")}</datalist><label class="admin-media-target">文件名<input class="admin-media-target-input" data-media-name value="${escapeHtml(this.mediaFileName)}" placeholder="留空用原文件名" title="不用写扩展名，扩展名跟着上传的文件走" /></label><button class="admin-secondary-button" data-media-upload="image" type="button">${icon("upload")} 上传图片</button><button class="admin-secondary-button" data-media-upload="audio" type="button">${icon("upload")} 上传音频</button><button class="admin-secondary-button" data-media-refresh type="button">刷新列表</button><input class="admin-hidden-file" type="file" accept="image/jpeg,image/png,image/gif,image/webp,image/avif" data-media-input="image" /><input class="admin-hidden-file" type="file" accept="audio/mpeg,audio/mp4,audio/ogg,audio/wav,audio/flac,audio/aac" data-media-input="audio" /></div>
 			</div>
 			${notice}
 			<div class="admin-media">
-				${imageSections || `<section class="admin-media-section"><h2>图片<small>点在路径上即可复制；封面、头像、正文都能直接用</small></h2><p class="admin-media-empty">还没有图片，去文章编辑器里粘贴或上传一张吧。</p></section>`}
+				${(imageSections + customSections) || `<section class="admin-media-section"><h2>图片<small>点在路径上即可复制；封面、头像、正文都能直接用</small></h2><p class="admin-media-empty">还没有图片，去文章编辑器里粘贴或上传一张吧。</p></section>`}
 				<section class="admin-media-section"><h2>音频<small>歌单里的 url 字段填这里的路径</small></h2>
 					${this.mediaAudio.length ? `<div class="admin-media-list">${audioRows}</div>` : `<p class="admin-media-empty">还没有音频，去音乐管理里上传一首吧。</p>`}
 				</section>
@@ -933,7 +956,7 @@ const iconPaths: Record<string, string> = {
 			}
 			const form = new FormData();
 			form.append("file", file);
-			form.append("category", "sites");
+			form.append("folder", "sites");
 			try {
 				const response = await fetch("/api/admin/images", { method: "POST", credentials: "same-origin", body: form });
 				const data = (await response.json().catch(() => null)) as { url?: string; error?: string } | null;
@@ -1066,7 +1089,7 @@ const iconPaths: Record<string, string> = {
 				const file = new File([blob], `${host || "site"}-icon.${extension}`, { type: blob.type || "image/png" });
 				const form = new FormData();
 				form.append("file", file);
-				form.append("category", "sites");
+				form.append("folder", "sites");
 				const uploaded = await fetch("/api/admin/images", { method: "POST", credentials: "same-origin", body: form });
 				const result = (await uploaded.json().catch(() => ({}))) as { url?: string; error?: string };
 				if (!uploaded.ok || !result.url) throw new Error(result.error || "图标保存失败");
@@ -1131,8 +1154,11 @@ const iconPaths: Record<string, string> = {
 			try {
 				const form = new FormData();
 				form.append("file", file);
-				// 素材库上传图片时按顶栏选的目录归类
-				if (kind === "image") form.append("category", this.mediaCategory);
+				// 素材库上传：文件夹与文件名都由输入框决定（目录不存在时后端会自动新建）
+				if (kind === "image") {
+					form.append("folder", this.mediaFolder);
+					if (this.mediaFileName.trim()) form.append("filename", this.mediaFileName.trim());
+				}
 				const response = await fetch(kind === "image" ? "/api/admin/images" : "/api/admin/music", { method: "POST", credentials: "same-origin", body: form });
 				const data = (await response.json()) as { uploaded?: boolean; name?: string; url?: string; error?: string };
 				if (!response.ok || !data.uploaded || !data.url) throw new Error(data.error || "上传失败。");
@@ -1468,7 +1494,7 @@ const iconPaths: Record<string, string> = {
 			const form = new FormData();
 			const extension = file.type === "image/jpeg" ? ".jpg" : `.${file.type.split("/")[1] || "png"}`;
 			form.append("file", new File([file], `live-${Date.now()}${extension}`, { type: file.type }));
-			form.append("category", "posts");
+			form.append("folder", this.kind === "diary" ? "diary" : "posts");
 			const response = await fetch("/api/admin/images", { method: "POST", credentials: "same-origin", body: form });
 			const data = (await response.json().catch(() => ({}))) as { url?: string; message?: string };
 			if (!response.ok || !data.url) throw new Error(data.message || "图片上传失败。");
@@ -1580,6 +1606,12 @@ const iconPaths: Record<string, string> = {
 
 	private handleInput(event: Event) {
 			if (!(event.target instanceof Element)) return;
+			const mediaTarget = event.target.closest<HTMLInputElement>("[data-media-folder], [data-media-name]");
+			if (mediaTarget && this.mediaView) {
+				if (mediaTarget.dataset.mediaFolder !== undefined) this.mediaFolder = mediaTarget.value;
+				else this.mediaFileName = mediaTarget.value;
+				return;
+			}
 			const recordInput = event.target.closest<HTMLInputElement | HTMLTextAreaElement>("[data-record-index][data-record-key]");
 			if (recordInput) {
 				const index = Number(recordInput.dataset.recordIndex);
@@ -1763,8 +1795,8 @@ const iconPaths: Record<string, string> = {
 			try {
 				const form = new FormData();
 				form.append("file", file);
-				// 正文插图与封面图都归到「文章配图」目录
-				form.append("category", "posts");
+				// 正文插图与封面图按当前栏目自动归位：文章 → posts，日记 → diary
+				form.append("folder", this.kind === "diary" ? "diary" : "posts");
 				const response = await fetch("/api/admin/images", { method: "POST", credentials: "same-origin", body: form });
 				const data = await response.json() as { uploaded?: boolean; url?: string; name?: string; error?: string };
 				if (!response.ok || !data.uploaded || !data.url) throw new Error(data.error || "图片上传失败。");
@@ -1996,7 +2028,7 @@ const iconPaths: Record<string, string> = {
 			const stamped = new File([file], `paste-${Date.now()}${extension}`, { type: file.type });
 			const form = new FormData();
 			form.append("file", stamped);
-			form.append("category", "posts");
+			form.append("folder", this.kind === "diary" ? "diary" : "posts");
 			const response = await fetch("/api/admin/images", { method: "POST", credentials: "same-origin", body: form });
 			const data = await response.json() as { uploaded?: boolean; url?: string; error?: string };
 			if (!response.ok || !data.uploaded || !data.url) throw new Error(data.error || "图片上传失败。");
@@ -2372,8 +2404,6 @@ const iconPaths: Record<string, string> = {
 				return;
 			}
 			if (button.dataset.mediaUpload) {
-				const pick = button.dataset.mediaCategoryPick;
-				if (pick === "posts" || pick === "avatars" || pick === "sites") this.mediaCategory = pick;
 				const input = this.querySelector<HTMLInputElement>(`input[data-media-input="${button.dataset.mediaUpload}"]`);
 				input?.click();
 				return;
@@ -2690,7 +2720,11 @@ this.faviconPicker = null;
 	.admin-media { display: grid; gap: 2rem; padding: 1.75rem clamp(1.25rem, 3vw, 2.5rem) 3rem; }
 	.admin-media-section h2 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.6rem; margin: 0 0 1rem; font-size: 1.05rem; font-weight: 700; }
 	.admin-media-section h2 small { color: #7b8b93; font-size: 0.76rem; font-weight: 400; }
-	.admin-media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: 0.9rem; }
+	.admin-media-target { display: inline-flex; align-items: center; gap: .35rem; color: #6c828d; font-size: .72rem; white-space: nowrap; }
+	.admin-media-target-input { width: 6.8rem; padding: .32rem .45rem; border: 1px solid #dce7eb; border-radius: .45rem; color: #2f3f47; background: #fff; font-family: inherit; font-size: .72rem; }
+	.admin-media-target-input:focus { border-color: #9cc7ec; outline: none; box-shadow: 0 0 0 3px #4d9bd81f; }
+	.admin-dark .admin-media-target { color: #9fb0b8; }
+	.admin-dark .admin-media-target-input { border-color: #4c5c65; color: #dbe6ea; background: #2c3a42; }
 	.admin-media-card { display: grid; gap: 0.5rem; margin: 0; padding: 0.6rem; border: 1px solid #e6edf1; border-radius: 0.8rem; background: #fbfdfe; }
 	.admin-media-card img { width: 100%; aspect-ratio: 4 / 3; object-fit: contain; border-radius: 0.55rem; background: #eef4f8; }
 	.admin-media-card figcaption { display: grid; gap: 0.3rem; min-width: 0; }
@@ -2786,7 +2820,7 @@ this.faviconPicker = null;
 	.admin-notice[hidden] { display: none; }
 	.admin-editor-head { display: flex; align-items: start; justify-content: space-between; gap: 1rem; margin-bottom: 1.4rem; padding-bottom: 1rem; border-bottom: 1px solid #e5ebed; }
 	.admin-editor-head h2 { font-size: 1.6rem; letter-spacing: -.02em; }
-	.admin-editor-actions { display: flex; gap: .45rem; }
+	.admin-editor-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: .45rem; }
 	.admin-notice { margin: -.65rem 0 1rem; padding: .6rem .75rem; border: 1px dashed #c2cfdd; border-radius: .55rem; color: #4e6070; background: #f6f9fc; font-size: .7rem; }
 	.admin-form-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.15rem 1rem; }
 	.admin-field-wide { grid-column: 1 / -1; }
