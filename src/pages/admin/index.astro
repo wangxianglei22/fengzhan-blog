@@ -1164,13 +1164,27 @@ const iconPaths: Record<string, string> = {
 				image.addEventListener("error", () => {
 					const fallback = image.dataset.fallback || "";
 					if (fallback && image.getAttribute("src") !== fallback) {
+						// 服务端预览拿不到（比如对方屏蔽了机房 IP），先在浏览器里直读同一个地址。
 						image.setAttribute("src", fallback);
 						image.removeAttribute("data-fallback");
 						return;
 					}
-					image.replaceWith(Object.assign(document.createElement("span"), { className: "admin-favicon-broken", title: "这个图标读不到" }));
+					// 两次都读不到：整块移除，别留一个看不见的空格子让人以为只有一个图标。
+					image.closest(".admin-favicon-tile")?.remove();
+					this.refreshFaviconTilesEmpty();
 				});
 			});
+		}
+
+		/** 候选全读不到时，把网格换成空态提示。 */
+		private refreshFaviconTilesEmpty() {
+			const grid = this.querySelector(".admin-favicon-grid");
+			if (!grid) return;
+			if (grid.querySelector(".admin-favicon-tile")) return;
+			const empty = document.createElement("div");
+			empty.className = "admin-favicon-empty";
+			empty.innerHTML = '<span class="admin-favicon-emoji">☹</span><strong>这个站点没有能直接用的图标</strong><span>可以改用「纯色图标」或「本地上传」</span><button class="admin-secondary-button" data-module-action="retry-favicon" type="button">重试</button>';
+			grid.replaceWith(empty);
 		}
 
 		/** 素材库里的文件输入变化 → 直接上传。 */
