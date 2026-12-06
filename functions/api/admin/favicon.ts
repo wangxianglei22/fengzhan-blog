@@ -1,4 +1,5 @@
 import {
+	GithubError,
 	authenticate,
 	corsHeaders,
 	handleError,
@@ -153,58 +154,128 @@ function fileSafeHost(hostname: string) {
 	return hostname.toLowerCase().replace(/[^a-z0-9.-]/g, "-").replace(/^-+|-+$/g, "") || "site";
 }
 
-async function handle(request: Request, env: Env) {
-	if (!(await authenticate(request, env))) return unauthorized();
-	const target = new URL(request.url).searchParams.get("url") || "";
-	if (!target.trim()) return json({ url: "", reason: "缺少 url 参数。" }, 400, corsHeaders);
+const mimeByExtension: Record<string, string> = {
+	png: "image/png",
+	jpg: "image/jpeg",
+	jpeg: "image/jpeg",
+	webp: "image/webp",
+	gif: "image/gif",
+	ico: "image/x-icon",
+	bmp: "image/bmp",
+};
+
+/** 校验站点地址 / 图标地址，非法时直接给出响应。 */
+function parseTarget(value: string): { url: URL } | { error: Response } {
+	const trimmed = value.trim();
+	if (!trimmed) return { error: json({ url: "", reason: "缺少 url 参数。" }, 400, corsHeaders) };
 	let parsed: URL;
 	try {
-		parsed = new URL(target.trim());
+		parsed = new URL(trimmed);
 	} catch {
-		return json({ url: "", reason: "链接格式不正确。" }, 400, corsHeaders);
+		return { error: json({ url: "", reason: "链接格式不正确。" }, 400, corsHeaders) };
 	}
 	if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
-		return json({ url: "", reason: "只支持 http/https 链接。" }, 400, corsHeaders);
+		return { error: json({ url: "", reason: "只支持 http/https 链接。" }, 400, corsHeaders) };
 	}
 	if (isBlockedHost(parsed.hostname)) {
-		return json({ url: "", reason: "不允许访问内网或本机地址。" }, 400, corsHeaders);
+		return { error: json({ url: "", reason: "不允许访问内网或本机地址。" }, 400, corsHeaders) };
 	}
+	return { url: parsed };
+}
+
+/** 下载一个图标并落库；失败返回 null。 */
+async function storeIcon(env: Env, iconUrl: string, hostname: string) {
+	const downloaded = await downloadIcon(iconUrl);
+	if (!downloaded) return null;
+	const name = `${fileSafeHost(hostname)}.${downloaded.extension}`;
+	const repoPath = `${iconDir}/${name}`;
+	const publicUrl = `/images/sites/${encodeURIComponent(name)}`;
+	const existing = await repoFileSha(env, repoPath);
+	if (existing) return { url: publicUrl, source: iconUrl, reused: true };
+	await writeBinaryFile(env, repoPath, downloaded.bytes, `抓取站点图标：${name}（来自 ${iconUrl}）`);
+	return { url: publicUrl, source: iconUrl };
+}
+
+/**
+ * mode=candidates：只列出对方站点声明的候选图标（不下载），给后台「选图标」用；
+ * mode=preview&src=…：把某个候选图标取回来做预览（走本站，避免热链失败）；
+ * mode=store&src=…：把选中的候选图标下载并存进仓库；
+ * 其它：老行为，自动挑第一个能用的落库。
+ */
+async function handle(request: Request, env: Env) {
+	if (!(await authenticate(request, env))) return unauthorized();
+	const params = new URL(request.url).searchParams;
+	const mode = (params.get("mode") || "auto").trim();
+
+	if (mode === "preview" || mode === "store") {
+		const parsed = parseTarget(params.get("src") || "");
+		if ("error" in parsed) return parsed.error;
+		if (mode === "preview") {
+			const downloaded = await downloadIcon(parsed.url.toString());
+			if (!downloaded) return json({ url: "", reason: "这个图标取不到（对方可能禁止外链）。" }, 404, corsHeaders);
+			return new Response(downloaded.bytes, {
+				status: 200,
+				headers: {
+					...corsHeaders,
+					"content-type": mimeByExtension[downloaded.extension] || "application/octet-stream",
+					"cache-control": "private, max-age=300",
+				},
+			});
+		}
+		let stored: Awaited<ReturnType<typeof storeIcon>> = null;
+		try {
+			stored = await storeIcon(env, parsed.url.toString(), parsed.url.hostname);
+		} catch (error) {
+			// 网络层面的失败（超时、403）继续试下一个；仓库写入失败要抛出去，别让后台误以为「站点没有图标」。
+			if (error instanceof GithubError) throw error;
+			stored = null;
+		}
+		if (!stored) return json({ url: "", reason: "这个图标下载失败（可能对方禁止外链，或格式不支持）。" }, 200, corsHeaders);
+		return json(stored, 200, corsHeaders);
+	}
+
+	const parsed = parseTarget(params.get("url") || "");
+	if ("error" in parsed) return parsed.error;
 
 	// 1. 先读页面，找 <link rel="icon"> 这类声明
 	let icons: string[] = [];
 	try {
-		const page = await safeFetch(parsed.toString(), { headers: { accept: "text/html,*/*;q=0.8", "user-agent": "fengzhan-favicon-bot" } }, pageTimeoutMs);
+		const page = await safeFetch(parsed.url.toString(), { headers: { accept: "text/html,*/*;q=0.8", "user-agent": "fengzhan-favicon-bot" } }, pageTimeoutMs);
 		if (page.ok) {
 			const html = (await page.text()).slice(0, 512 * 1024);
-			icons = pickIconUrls(html, page.url || parsed.toString());
+			icons = pickIconUrls(html, page.url || parsed.url.toString());
 		}
 	} catch {
 		// 页面读不到也没关系，后面还有 /favicon.ico 兜底
 	}
 	if (!icons.length) {
 		try {
-			icons = [new URL("/favicon.ico", parsed.toString()).toString()];
+			icons = [new URL("/favicon.ico", parsed.url.toString()).toString()];
 		} catch {
 			icons = [];
 		}
 	}
 
+	if (mode === "candidates") {
+		return json(
+			{ candidates: icons.map((url, index) => ({ url, label: index === 0 ? "首选" : `候选 ${index + 1}` })) },
+			200,
+			corsHeaders,
+		);
+	}
+
 	// 2. 依次尝试下载，第一个能用的就落库
 	for (const iconUrl of icons) {
-		let downloaded: { bytes: Uint8Array; extension: string } | null = null;
+		// 单个图标下载失败（断网、403、超时）不该让整个请求失败，继续试下一个。
+		let stored: Awaited<ReturnType<typeof storeIcon>> = null;
 		try {
-			downloaded = await downloadIcon(iconUrl);
-		} catch {
-			downloaded = null;
+			stored = await storeIcon(env, iconUrl, parsed.url.hostname);
+		} catch (error) {
+			// 网络层面的失败（超时、403）继续试下一个；仓库写入失败要抛出去，别让后台误以为「站点没有图标」。
+			if (error instanceof GithubError) throw error;
+			stored = null;
 		}
-		if (!downloaded) continue;
-		const name = `${fileSafeHost(parsed.hostname)}.${downloaded.extension}`;
-		const repoPath = `${iconDir}/${name}`;
-		const publicUrl = `/images/sites/${encodeURIComponent(name)}`;
-		const existing = await repoFileSha(env, repoPath);
-		if (existing) return json({ url: publicUrl, source: iconUrl, reused: true }, 200, corsHeaders);
-		await writeBinaryFile(env, repoPath, downloaded.bytes, `抓取站点图标：${name}（来自 ${iconUrl}）`);
-		return json({ url: publicUrl, source: iconUrl }, 200, corsHeaders);
+		if (stored) return json(stored, 200, corsHeaders);
 	}
 
 	return json({ url: "", reason: "没有找到可用的图标（可能站点没有图标，或图标格式不被支持）。" }, 200, corsHeaders);

@@ -259,6 +259,12 @@ const iconPaths: Record<string, string> = {
 		private moduleRecords: ModuleRecord[] = [];
 		/** 展开着表单的记录下标：列表默认收起，只显示名称与副标题。 */
 		private expandedRecords = new Set<number>();
+	private faviconPicker: { index: number } | null = null;
+	private faviconCandidates: { url: string; label: string }[] = [];
+	private faviconLoading = false;
+	private faviconError = "";
+	private faviconTab: "online" | "solid" | "upload" = "online";
+	private faviconColor = "#2f7fbc";
 		/** 素材库选择弹窗：选中后写回哪条记录的哪个字段。 */
 		private mediaPicker: { kind: "image" | "audio"; index: number; key: string } | null = null;
 		private pickerImages: MediaItem[] = [];
@@ -644,13 +650,16 @@ const iconPaths: Record<string, string> = {
 			const mediaButton = mediaKind
 				? `<button class="admin-secondary-button admin-field-media" data-module-action="pick-media" data-record-index="${index}" data-record-key="${escapeHtml(field.key)}" data-media-kind="${mediaKind}" type="button">从素材库选</button>`
 				: "";
+			const faviconButton = module === "friends" && field.key === "avatar"
+				? `<button class="admin-secondary-button admin-field-media" data-module-action="pick-favicon" data-record-index="${index}" type="button">选图标</button>`
+				: "";
 			const attrs = `data-record-index="${index}" data-record-key="${escapeHtml(field.key)}"`;
 			const control = field.kind === "textarea"
 				? `<textarea class="admin-field-input" rows="2" ${attrs} placeholder="${escapeHtml(field.placeholder || "")}">${escapeHtml(value)}</textarea>`
 				: `<input class="admin-field-input" type="text" ${attrs} value="${escapeHtml(value)}" placeholder="${escapeHtml(field.placeholder || "")}" />`;
 			const hint = field.hint ? `<small class="admin-field-hint">${escapeHtml(field.hint)}</small>` : "";
 			const required = field.required ? `<span class="admin-field-required">必填</span>` : "";
-			return `<label class="admin-field${wide}"><span class="admin-field-label">${escapeHtml(field.label)}${required}</span><span class="admin-field-row">${control}${mediaButton}${audioButton}</span>${hint}</label>`;
+			return `<label class="admin-field${wide}"><span class="admin-field-label">${escapeHtml(field.label)}${required}</span><span class="admin-field-row">${control}${mediaButton}${audioButton}${faviconButton}</span>${hint}</label>`;
 		}
 
 		/** 列表型模块：默认收起成一行摘要，点左侧按钮才展开表单。 */
@@ -760,6 +769,8 @@ const iconPaths: Record<string, string> = {
 			if (this.recordDraft) editor.insertAdjacentHTML("beforeend", this.renderRecordDraftModal());
 			// 素材库选择器最后插入，层级才盖在「新增一条」弹窗之上。
 			if (this.mediaPicker) editor.insertAdjacentHTML("beforeend", this.renderMediaPicker());
+			// 图标选择器要盖在所有弹窗之上，所以最后插入。
+			if (this.faviconPicker) editor.insertAdjacentHTML("beforeend", this.renderFaviconPicker());
 		}
 
 		/** 新建一条的弹窗：填好确认后才会进列表。 */
@@ -830,6 +841,178 @@ const iconPaths: Record<string, string> = {
 			}
 		}
 
+		/** 选图标：在线图标 / 纯色图标 / 本地上传。 */
+		private async openFaviconPicker(index: number) {
+			this.faviconPicker = { index };
+			this.faviconTab = "online";
+			this.faviconCandidates = [];
+			this.faviconLoading = false;
+			this.faviconError = "";
+			const record = index < 0 ? this.recordDraft : this.moduleRecords[index];
+			const url = String(record?.url ?? "").trim();
+			this.renderModuleEditor();
+			if (!url) {
+				this.faviconError = "这条还没有填「链接」，先填上再选图标。";
+				if (this.faviconPicker) this.renderModuleEditor();
+				return;
+			}
+			await this.loadFaviconCandidates();
+		}
+
+		private async loadFaviconCandidates() {
+			const picker = this.faviconPicker;
+			if (!picker) return;
+			const record = picker.index < 0 ? this.recordDraft : this.moduleRecords[picker.index];
+			const url = String(record?.url ?? "").trim();
+			if (!url) return;
+			this.faviconLoading = true;
+			this.faviconError = "";
+			this.renderModuleEditor();
+			try {
+				const response = await fetch(`/api/admin/favicon?mode=candidates&url=${encodeURIComponent(url)}`, { credentials: "same-origin" });
+				const data = (await response.json().catch(() => null)) as { candidates?: { url?: string; label?: string }[]; reason?: string } | null;
+				if (!response.ok) throw new Error(data?.reason || "图标获取失败。");
+				const list = Array.isArray(data?.candidates) ? data.candidates : [];
+				this.faviconCandidates = list
+					.filter((item) => typeof item?.url === "string")
+					.map((item) => ({ url: String(item.url), label: String(item.label || "候选图标") }));
+			} catch {
+				this.faviconCandidates = [];
+				this.faviconError = "暂未获取到当前链接的图标";
+			} finally {
+				this.faviconLoading = false;
+				if (this.faviconPicker) this.renderModuleEditor();
+			}
+		}
+
+		private faviconPreviewUrl(iconUrl: string) {
+			return `/api/admin/favicon?mode=preview&src=${encodeURIComponent(iconUrl)}`;
+		}
+
+		private setPickedFavicon(value: string) {
+			const picker = this.faviconPicker;
+			if (!picker) return;
+			const record = picker.index < 0 ? this.recordDraft : this.moduleRecords[picker.index];
+			if (record) record["avatar"] = value;
+			if (picker.index >= 0) this.moduleState = "未保存";
+			this.faviconPicker = null;
+			this.renderModuleEditor();
+			this.showImageToast("图标已设置，记得点「保存配置」。", "info");
+		}
+
+		private async chooseFaviconCandidate(iconUrl: string) {
+			if (!this.faviconPicker || !iconUrl) return;
+			try {
+				const response = await fetch(`/api/admin/favicon?mode=store&src=${encodeURIComponent(iconUrl)}`, { credentials: "same-origin" });
+				const data = (await response.json().catch(() => null)) as { url?: string; reason?: string } | null;
+				if (!response.ok || !data?.url) throw new Error(data?.reason || "图标保存失败。");
+				this.setPickedFavicon(String(data.url));
+			} catch (error) {
+				this.showImageToast(error instanceof Error ? error.message : "图标保存失败。", "error");
+			}
+		}
+
+		private async uploadFaviconFile(file: File) {
+			if (!this.faviconPicker) return;
+			if (file.size > 20 * 1024 * 1024) {
+				this.showImageToast("图片超过 20 MiB 上限，请压缩后再上传。", "error");
+				return;
+			}
+			const form = new FormData();
+			form.append("file", file);
+			form.append("category", "sites");
+			try {
+				const response = await fetch("/api/admin/images", { method: "POST", credentials: "same-origin", body: form });
+				const data = (await response.json().catch(() => null)) as { url?: string; error?: string } | null;
+				if (!response.ok || !data?.url) throw new Error(data?.error || "上传失败。");
+				this.setPickedFavicon(String(data.url));
+			} catch (error) {
+				this.showImageToast(error instanceof Error ? error.message : "上传失败。", "error");
+			}
+		}
+
+		private async applySolidFavicon() {
+			const picker = this.faviconPicker;
+			if (!picker) return;
+			const record = picker.index < 0 ? this.recordDraft : this.moduleRecords[picker.index];
+			const host = this.faviconHost(record);
+			const letter = (String(record?.name ?? "").trim() || host || "?").slice(0, 1).toUpperCase();
+			const canvas = document.createElement("canvas");
+			canvas.width = 256;
+			canvas.height = 256;
+			const context = canvas.getContext("2d");
+			if (!context) {
+				this.showImageToast("当前浏览器不支持生成图标。", "error");
+				return;
+			}
+			context.fillStyle = this.faviconColor;
+			context.fillRect(0, 0, 256, 256);
+			context.fillStyle = "#ffffff";
+			context.font = "bold 132px system-ui, -apple-system, 'Segoe UI', 'Microsoft YaHei', sans-serif";
+			context.textAlign = "center";
+			context.textBaseline = "middle";
+			context.fillText(letter, 128, 136);
+			const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob((value) => resolve(value), "image/png"));
+			if (!blob) {
+				this.showImageToast("生成图标失败。", "error");
+				return;
+			}
+			await this.uploadFaviconFile(new File([blob], `${host.replace(/[^a-z0-9.-]/g, "-") || "site"}-icon.png`, { type: "image/png" }));
+		}
+
+		private faviconHost(record: ModuleRecord | null) {
+			try {
+				return new URL(String(record?.url ?? "")).hostname.replace(/^www\./, "");
+			} catch {
+				return "";
+			}
+		}
+
+		/** 图标选择器弹窗。 */
+		private renderFaviconPicker() {
+			const picker = this.faviconPicker;
+			if (!picker) return "";
+			const record = picker.index < 0 ? this.recordDraft : this.moduleRecords[picker.index];
+			const host = this.faviconHost(record);
+			const letter = (String(record?.name ?? "").trim() || host || "?").slice(0, 1).toUpperCase();
+			const tabs: { key: "online" | "solid" | "upload"; label: string }[] = [
+				{ key: "online", label: "在线图标" },
+				{ key: "solid", label: "纯色图标" },
+				{ key: "upload", label: "本地上传" },
+			];
+			const tabBar = tabs
+				.map((tab) => `<button class="${this.faviconTab === tab.key ? "is-active" : ""}" data-module-action="favicon-tab" data-favicon-tab="${tab.key}" type="button">${tab.label}</button>`)
+				.join("");
+			let body = "";
+			if (this.faviconTab === "online") {
+				if (this.faviconLoading) {
+					body = `<div class="admin-favicon-empty"><span class="admin-favicon-emoji">◇</span><strong>正在获取当前链接的图标…</strong></div>`;
+				} else if (this.faviconCandidates.length) {
+					body = `<div class="admin-favicon-grid">${this.faviconCandidates
+						.map((item) => `<button class="admin-favicon-tile" data-module-action="choose-favicon" data-favicon-src="${escapeHtml(item.url)}" type="button" title="${escapeHtml(item.label)}"><img src="${escapeHtml(this.faviconPreviewUrl(item.url))}" alt="" loading="lazy" /></button>`)
+						.join("")}</div>`;
+				} else {
+					body = `<div class="admin-favicon-empty"><span class="admin-favicon-emoji">☹</span><strong>${escapeHtml(this.faviconError || "暂未获取到当前链接的图标")}</strong><span>你可以尝试选择文字图标、本地上传</span><button class="admin-secondary-button" data-module-action="retry-favicon" type="button">重试</button></div>`;
+			}
+			} else if (this.faviconTab === "solid") {
+				const colors = ["#2f7fbc", "#3f8f5f", "#c0662b", "#8e4ec6", "#c0392b", "#2c3e50", "#0f766e", "#b45309"];
+				body = `<div class="admin-solid-preview" style="background:${escapeHtml(this.faviconColor)}"><span>${escapeHtml(letter)}</span></div>
+					<div class="admin-color-swatches">${colors
+						.map((color) => `<button class="admin-color-swatch ${this.faviconColor === color ? "is-active" : ""}" data-module-action="favicon-color" data-favicon-color="${color}" style="background:${color}" type="button" aria-label="颜色 ${color}"></button>`)
+						.join("")}</div>
+					<div class="admin-favicon-empty admin-favicon-note"><span>用名称首字母「${escapeHtml(letter)}」生成 256×256 图标，存进本站 sites 目录。</span></div>
+					<div class="admin-favicon-actions"><button class="admin-primary-button" data-module-action="use-solid-favicon" type="button">使用这个图标</button></div>`;
+			} else {
+				body = `<div class="admin-favicon-empty"><span class="admin-favicon-emoji">⇪</span><strong>选择一张本地图片</strong><span>支持 png / jpg / webp / gif，不超过 20 MiB，会存进本站 sites 目录。</span><label class="admin-secondary-button admin-upload-file-label">选择图片<input class="admin-hidden-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif" data-favicon-file /></label></div>`;
+			}
+			return `<div class="admin-modal-backdrop" data-favicon-backdrop>
+				<div class="admin-modal admin-modal-wide" role="dialog" aria-modal="true" aria-label="选择网站图标">
+					<header class="admin-modal-head"><strong>选择网站图标${host ? ` · ${escapeHtml(host)}` : ""}</strong><button class="admin-icon-button" data-module-action="close-favicon" type="button" aria-label="关闭">✕</button></header>
+					<div class="admin-modal-body"><div class="admin-favicon-tabs">${tabBar}</div><div class="admin-favicon-body">${body}</div></div>
+					<footer class="admin-modal-foot"><button class="admin-secondary-button" data-module-action="close-favicon" type="button">关闭</button></footer>
+				</div></div>`;
+		}
+
 		/** 素材库里的文件输入变化 → 直接上传。 */
 		private handleChange(event: Event) {
 			if (event.target instanceof HTMLSelectElement && event.target.hasAttribute("data-media-category")) {
@@ -845,6 +1028,12 @@ const iconPaths: Record<string, string> = {
 				const picked = event.target.files?.[0] ?? null;
 				event.target.value = "";
 				if (picked) void this.uploadAudioToField(picked);
+				return;
+			}
+			if (event.target.dataset.faviconFile !== undefined) {
+				const picked = event.target.files?.[0] ?? null;
+				event.target.value = "";
+				if (picked) void this.uploadFaviconFile(picked);
 				return;
 			}
 			const kind = event.target.dataset.mediaInput as "image" | "audio" | undefined;
@@ -2122,6 +2311,40 @@ const iconPaths: Record<string, string> = {
 				this.renderModuleEditor();
 				return;
 			}
+			if (button.dataset.moduleAction === "pick-favicon") {
+await this.openFaviconPicker(Number(button.dataset.recordIndex));
+				return;
+			}
+			if (button.dataset.moduleAction === "favicon-tab") {
+const tab = button.dataset.faviconTab;
+				if (tab === "online" || tab === "solid" || tab === "upload") {
+					this.faviconTab = tab;
+					this.renderModuleEditor();
+				}
+				return;
+			}
+			if (button.dataset.moduleAction === "retry-favicon") {
+await this.loadFaviconCandidates();
+				return;
+			}
+			if (button.dataset.moduleAction === "choose-favicon") {
+await this.chooseFaviconCandidate(button.dataset.faviconSrc || "");
+				return;
+			}
+			if (button.dataset.moduleAction === "favicon-color") {
+this.faviconColor = button.dataset.faviconColor || this.faviconColor;
+				this.renderModuleEditor();
+				return;
+			}
+			if (button.dataset.moduleAction === "use-solid-favicon") {
+await this.applySolidFavicon();
+				return;
+			}
+			if (button.dataset.moduleAction === "close-favicon") {
+this.faviconPicker = null;
+				this.renderModuleEditor();
+				return;
+			}
 			if (button.dataset.kind) {
 				this.module = null;
 				if (button.dataset.kind === "media") {
@@ -2648,4 +2871,27 @@ const iconPaths: Record<string, string> = {
 	.admin-media-category select { padding: .3rem .4rem; border: 1px solid #dce7eb; border-radius: .45rem; color: #2f3f47; background: #fff; font-family: inherit; font-size: .72rem; }
 	.admin-dark .admin-media-category { color: #9fb0b8; }
 	.admin-dark .admin-media-category select { border-color: #4c5c65; color: #dbe6ea; background: #2c3a42; }
-</style>
+		.admin-favicon-tabs { display: flex; gap: .3rem; padding: .25rem; border-radius: .7rem; background: #eef4f8; }
+		.admin-favicon-tabs button { flex: 1 1 0; padding: .38rem .2rem; border: 0; border-radius: .55rem; background: transparent; color: #55707d; font-size: .74rem; cursor: pointer; }
+		.admin-favicon-tabs button.is-active { background: #fff; color: #1f3a4d; font-weight: 700; box-shadow: 0 1px 4px #2f7fbc22; }
+		.admin-favicon-body { margin-top: .9rem; }
+		.admin-favicon-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.4rem, 1fr)); gap: .5rem; }
+		.admin-favicon-tile { display: grid; place-items: center; width: 100%; aspect-ratio: 1; padding: .35rem; border: 1px solid #dce7eb; border-radius: .7rem; background: #fff; cursor: pointer; }
+		.admin-favicon-tile:hover { border-color: #2f7fbc; box-shadow: 0 0 0 3px #2f7fbc1f; }
+		.admin-favicon-tile img { width: 100%; height: 100%; object-fit: contain; }
+		.admin-favicon-empty { display: grid; justify-items: center; gap: .4rem; padding: 1.5rem .5rem; text-align: center; color: #7d919b; font-size: .76rem; }
+		.admin-favicon-emoji { font-size: 1.9rem; line-height: 1; color: #b3c4cd; }
+		.admin-favicon-empty strong { color: #4b6470; font-size: .82rem; }
+		.admin-favicon-note { padding: .2rem 0 .9rem; }
+		.admin-favicon-actions { display: flex; justify-content: center; }
+		.admin-solid-preview { display: grid; place-items: center; width: 5.2rem; aspect-ratio: 1; margin: .2rem auto .8rem; border-radius: 1rem; color: #fff; font-size: 2.2rem; font-weight: 700; }
+		.admin-color-swatches { display: flex; flex-wrap: wrap; gap: .45rem; justify-content: center; margin-bottom: .6rem; }
+		.admin-color-swatch { width: 1.6rem; height: 1.6rem; border: 2px solid transparent; border-radius: 50%; cursor: pointer; }
+		.admin-color-swatch.is-active { border-color: #2f7fbc; box-shadow: 0 0 0 2px #fff inset; }
+		.admin-dark .admin-favicon-tabs { background: #26323a; }
+		.admin-dark .admin-favicon-tabs button { color: #a9bcc4; }
+		.admin-dark .admin-favicon-tabs button.is-active { background: #33424c; color: #eaf1f4; }
+		.admin-dark .admin-favicon-tile { border-color: #4c5c65; background: #1d262c; }
+		.admin-dark .admin-favicon-empty strong { color: #c9d6db; }
+		.admin-dark .admin-favicon-emoji { color: #6d818d; }
+		</style>
