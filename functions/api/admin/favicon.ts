@@ -138,7 +138,7 @@ export function pickIconUrls(html: string, pageUrl: string): string[] {
 }
 
 async function downloadIcon(url: string) {
-	const response = await safeFetch(url, { headers: { accept: "image/*,*/*;q=0.8", "user-agent": "fengzhan-favicon-bot" } }, iconTimeoutMs);
+	const response = await safeFetch(url, { headers: { accept: "image/*,*/*;q=0.8", "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" } }, iconTimeoutMs);
 	if (!response.ok) return null;
 	const type = (response.headers.get("content-type") || "").split(";")[0].trim().toLowerCase();
 	// SVG 可能内嵌脚本，存到同源再被当图片用不安全，直接跳过。
@@ -240,7 +240,7 @@ async function handle(request: Request, env: Env) {
 	// 1. 先读页面，找 <link rel="icon"> 这类声明
 	let icons: string[] = [];
 	try {
-		const page = await safeFetch(parsed.url.toString(), { headers: { accept: "text/html,*/*;q=0.8", "user-agent": "fengzhan-favicon-bot" } }, pageTimeoutMs);
+		const page = await safeFetch(parsed.url.toString(), { headers: { accept: "text/html,*/*;q=0.8", "user-agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36" } }, pageTimeoutMs);
 		if (page.ok) {
 			const html = (await page.text()).slice(0, 512 * 1024);
 			icons = pickIconUrls(html, page.url || parsed.url.toString());
