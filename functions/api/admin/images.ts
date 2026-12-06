@@ -18,7 +18,7 @@ import { invalidateMediaCache } from "./media";
  *   filename 自定义文件名主干（不含扩展名），留空则用原文件名；扩展名始终取自上传文件本身
  * 返回 { uploaded, name, url }，url 可以直接写进 Markdown 或封面地址。
  */
-const allowedExtensions = ["jpg", "jpeg", "png", "gif", "webp", "avif"];
+const allowedExtensions = ["jpg", "jpeg", "png", "gif", "webp", "avif", "ico"];
 // 图片超过 20 MiB 已经明显拖慢页面，这里比 Cloudflare Pages 的 25 MiB 硬上限更严。
 const maxImageBytes = 20 * 1024 * 1024;
 // 未指定目录时落到文章配图；其它用途（日记配图、头像、网站图标）由前端传 folder。
@@ -72,7 +72,7 @@ export const onRequestPost = async ({ request, env }: Context) => {
 		const extension = safeName.toLowerCase().split(".").pop() || "";
 		// 故意不接受 svg：SVG 可以内嵌脚本，和站点同源会有 XSS 风险。
 		if (!safeName || !allowedExtensions.includes(extension)) {
-			return fail("仅支持 jpg、jpeg、png、gif、webp、avif 图片。");
+			return fail("仅支持 jpg、jpeg、png、gif、webp、avif、ico 图片。");
 		}
 		const bytes = new Uint8Array(await file.arrayBuffer());
 		if (!bytes.length) return fail("图片文件不能为空。");

@@ -991,6 +991,12 @@ const iconPaths: Record<string, string> = {
 					return;
 				}
 			}
+			// 存不进本库也没关系：图标只是显示，直接引对方地址一样能显示。
+			if (/^https?:\/\//.test(iconUrl)) {
+				this.setPickedFavicon(iconUrl);
+				this.showImageToast("没能存到本站（对方限制了来源），已直接引用对方图标地址；对方改地址后会失效。", "info");
+				return;
+			}
 			this.showImageToast("这个站点的图标既抓不到也不允许浏览器直读（对方限制了来源），可以改用「纯色图标」或「本地上传」。", "error");
 		}
 
@@ -1083,7 +1089,7 @@ const iconPaths: Record<string, string> = {
 					body = `<div class="admin-favicon-empty"><span class="admin-favicon-emoji">◇</span><strong>正在获取当前链接的图标…</strong></div>`;
 				} else if (this.faviconCandidates.length) {
 					body = `<div class="admin-favicon-grid">${this.faviconCandidates
-						.map((item) => `<button class="admin-favicon-tile" data-module-action="choose-favicon" data-favicon-src="${escapeHtml(item.url)}" type="button" title="${escapeHtml(item.label)}"><img src="${escapeHtml(this.faviconPreviewUrl(item.url))}" data-fallback="${escapeHtml(item.url)}" alt="" loading="lazy" referrerpolicy="no-referrer" /></button>`)
+						.map((item) => `<button class="admin-favicon-tile" data-module-action="choose-favicon" data-favicon-src="${escapeHtml(item.url)}" type="button" title="${escapeHtml(item.label)}"><img src="${escapeHtml(item.url)}" data-fallback="${escapeHtml(this.faviconPreviewUrl(item.url))}" alt="" loading="lazy" referrerpolicy="no-referrer" /></button>`)
 						.join("")}</div>`;
 				} else {
 					body = `<div class="admin-favicon-empty"><span class="admin-favicon-emoji">☹</span><strong>${escapeHtml(this.faviconError || "暂未获取到当前链接的图标")}</strong><span>你可以尝试选择文字图标、本地上传</span><button class="admin-secondary-button" data-module-action="retry-favicon" type="button">重试</button></div>`;
