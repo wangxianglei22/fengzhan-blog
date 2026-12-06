@@ -105,10 +105,12 @@ const groups = groupFriendsByCategory(friends);
 	}
 	.friend-card:hover, .friend-card:focus-visible { transform: translateY(-3px); border-color: color-mix(in srgb, var(--primary) 34%, transparent); box-shadow: 0 0.8rem 1.6rem color-mix(in srgb, var(--deep-text) 10%, transparent); }
 	.friend-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 3px; }
-	.friend-avatar { display: grid; place-items: center; height: 100%; width: auto; max-width: 100%; aspect-ratio: 1; overflow: hidden; border: 1.5px solid color-mix(in srgb, var(--primary) 30%, white); border-radius: 0.7rem; color: var(--primary); background: color-mix(in srgb, var(--primary) 11%, var(--card-bg)); box-shadow: 0 0.25rem 0.6rem color-mix(in srgb, var(--deep-text) 8%, transparent); font-size: 1rem; font-weight: 800; transition: transform 180ms ease; }
-.friend-avatar img { width: 100%; height: 100%; object-fit: cover; }
+	/* 站标直接摊在卡片上，不要白框；只有退回首字母时才给一块底色 */
+	.friend-avatar { display: grid; place-items: center; height: 100%; width: auto; max-width: 100%; aspect-ratio: 1; overflow: hidden; color: var(--primary); font-size: 1rem; font-weight: 800; transition: transform 180ms ease; }
+	.friend-avatar:has(> span) { padding: 0 0.5rem; border-radius: 0.7rem; background: color-mix(in srgb, var(--primary) 11%, var(--card-bg)); }
+.friend-avatar img { width: 100%; height: 100%; object-fit: contain; }
 	/* 站点图标来源杂（ico/png/svg），按 contain 缩放不裁切；加载失败换成首字母 */
-	.friend-card:hover .friend-avatar { transform: rotate(-5deg) scale(1.06); }
+	.friend-card:hover .friend-avatar { transform: scale(1.05); }
 	.friend-name { max-width: 100%; overflow: hidden; color: color-mix(in srgb, var(--deep-text) 62%, transparent); font-size: 0.62rem; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
 	.friends-empty { display: flex; align-items: center; gap: 0.8rem; padding: 1.25rem; border: 1px dashed color-mix(in srgb, var(--primary) 28%, transparent); border-radius: 1rem; color: color-mix(in srgb, var(--deep-text) 68%, transparent); background: color-mix(in srgb, var(--primary) 5%, transparent); }
 	.friends-empty-icon { display: grid; flex: 0 0 auto; place-items: center; width: 2.5rem; aspect-ratio: 1; border-radius: 0.8rem; color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, transparent); }
